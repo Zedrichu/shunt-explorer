@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""Phase 0 profiler: where do agent sessions spend tokens, and how much of it is reading?
+
+Reads Claude Code transcripts (~/.claude/projects) and GitHub Copilot CLI session logs
+(~/.copilot/session-state). Prints totals only: never paths, prompts, commands or code.
+
+usage: profile-sessions [--days N] [--claude DIR] [--copilot DIR] [--selftest]
+"""
+import json, os, sys, time, statistics, argparse
+from datetime import datetime
+from collections import defaultdict
+
+# $ per MTok: input, 5-minute cache write, 1-hour cache write, cache read, output.
+PRICES = {
+    "claude-fable-5-2":  (8.00, 10.00, 16.00, 0.20, 40.00),
+    "claude-opus-5-5":   (4.00,  5.00,  8.00, 0.20, 20.00),
+    "claude-opus-5":     (5.00,  6.25, 10.00, 0.50, 25.00),
+    "claude-sonnet-5-5": (2.00,  2.50,  4.00, 0.10, 10.00),
+    "claude-sonnet-5":   (2.00,  2.50,  4.00, 0.20, 10.00),
+    "claude-haiku-5-5":  (0.10, 0.125,  0.20, 0.01,  0.50),  # prompts <= 100k tokens
+}
+HAIKU_LONG = (0.50, 0.625, 1.00, 0.05, 2.50)                 # Haiku 5.5, prompts > 100k
+CHARS_PER_TOKEN = 2.5  # measured on Opus 5.5 transcripts (range 1.7-2.9); calibrate() re-checks it each run
+BUCKETS = [(0, 2_000), (2_000, 4_000), (4_000, 8_000), (8_000, 16_000), (16_000, 25_000), (25_000, 10**9)]
+EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+
+
+def price(model, prompt_tokens):
+    if model == "claude-haiku-5-5" and prompt_tokens > 100_000:
+        return HAIKU_LONG
+    return PRICES.get(model)
+
+
+def tool_group(name):
+    if name.startswith("mcp__"):
+        return "MCP"
+    return {"Task": "Agent"}.get(name, name)
+
+
+def bucket(tok):
+    for lo, hi in BUCKETS:
+        if lo <= tok < hi:
+            return f"{lo // 1000}-{hi // 1000}k" if hi < 10**9 else f">{lo // 1000}k"
+
+
+def text_len(content):
+    """Characters of text in a tool_result's content; images are not counted."""
+    if isinstance(content, str):
+        return len(content)
+    if isinstance(content, list):
+        return sum(len(b.get("text", "")) for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return 0
+
+
+def read_jsonl(path):
+    with open(path, errors="replace") as f:
+        for line in f:
+            try:
+                yield json.loads(line)
+            except ValueError:
+                pass
+
+
+# ---------- Claude Code ----------
+
+def claude_thread(path):
+    """One transcript file = one context thread (the main session or one subagent)."""
+    usage, order, uses, results, edits, bounds, cost_state, starts = {}, [], {}, [], defaultdict(list), [], None, {}
+    for r in read_jsonl(path):
+        t = r.get("type")
+        if t == "assistant":
+            m = r.get("message", {})
+            mid = m.get("id")
+            if not mid or m.get("model") == "<synthetic>" or "usage" not in m:
+                continue
+            if mid not in usage:
+                order.append(mid)
+                starts[mid] = r.get("timestamp")
+            usage[mid] = (m["model"], m["usage"])  # streamed lines repeat the same usage; keep the last
+            for b in m.get("content") or []:
+                if b.get("type") == "tool_use":
+                    inp = b.get("input") or {}
+                    uses[b["id"]] = (b["name"], inp)
+                    if b["name"] in EDIT_TOOLS and inp.get("file_path"):
+                        edits[inp["file_path"]].append(len(order))
+        elif t == "user" and isinstance(r.get("message", {}).get("content"), list):
+            for b in r["message"]["content"]:
+                if isinstance(b, dict) and b.get("type") == "tool_result":
+                    results.append((b.get("tool_use_id"), text_len(b.get("content")), len(order)))
+        elif t == "system" and r.get("subtype") == "compact_boundary":
+            bounds.append(len(order))
+        elif t == "cost-state":
+            cost_state = r
+    calls = []
+    for mid in order:
+        model, u = usage[mid]
+        cc = u.get("cache_creation") or {}
+        w1h = cc.get("ephemeral_1h_input_tokens", 0)
+        cw = u.get("cache_creation_input_tokens", 0)
+        prompt = u.get("input_tokens", 0) + cw + u.get("cache_read_input_tokens", 0)
+        ts = starts.get(mid)
+        calls.append(dict(model=model, inp=u.get("input_tokens", 0), w5=cw - w1h, w1=w1h,
+                          t=datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() if ts else None,
+                          cr=u.get("cache_read_input_tokens", 0), out=u.get("output_tokens", 0),
+                          think=(u.get("output_tokens_details") or {}).get("thinking_tokens", 0),
+                          p=price(model, prompt)))
+    return dict(calls=calls, uses=uses, results=results, edits=edits, bounds=bounds, cost_state=cost_state)
+
+
+def call_cost(c):
+    p = c["p"]
+    return dict(input=c["inp"] * p[0] / 1e6, cache_write=(c["w5"] * p[1] + c["w1"] * p[2]) / 1e6,
+                cache_read=c["cr"] * p[3] / 1e6, output=c["out"] * p[4] / 1e6)
+
+
+def result_cost(th, pos, tok):
+    """A result arriving before call `pos` is written once by that call, then read by every
+    later call until the next compaction, or written again by a call after a cache expiry."""
+    calls = th["calls"]
+    end = min([b for b in th["bounds"] if b > pos] + [len(calls)])
+    cost = 0.0
+    for i in range(pos, end):
+        p = calls[i]["p"]
+        if i == pos or rewrite(th, i):
+            cost += tok * (p[2] if calls[i]["w1"] else p[1]) / 1e6
+        else:
+            cost += tok * p[3] / 1e6
+    return cost
+
+
+def rewrite(th, k):
+    """Tokens call k wrote again because the previous call's cached prompt was not read back
+    (cache expired, or the prefix changed). Compactions are excluded."""
+    calls = th["calls"]
+    if k == 0 or k in th["bounds"]:
+        return 0
+    p = calls[k - 1]
+    lost = p["inp"] + p["w5"] + p["w1"] + p["cr"] - calls[k]["cr"]
+    return lost if lost > 2_000 else 0
+
+
+def calibrate(threads):
+    """Median chars per token, from calls whose new content is mostly one big tool result."""
+    ratios = []
+    for th in threads:
+        per_call = defaultdict(list)
+        for _, chars, pos in th["results"]:
+            per_call[pos].append(chars)
+        for pos, chars in per_call.items():
+            if len(chars) == 1 and chars[0] >= 20_000 and 0 < pos < len(th["calls"]) and not rewrite(th, pos):
+                c, prev = th["calls"][pos], th["calls"][pos - 1]
+                new = c["w5"] + c["w1"] + c["inp"] - prev["out"]
+                if new > 0:
+                    ratios.append(chars[0] / new)
+    return statistics.median(ratios) if ratios else None, len(ratios)
+
+
+def profile_claude(root, since):
+    files = []
+    for d, _, fs in os.walk(root):
+        files += [os.path.join(d, f) for f in fs if f.endswith(".jsonl") and os.path.getmtime(os.path.join(d, f)) >= since]
+    if not files:
+        print(f"No Claude Code transcripts under {root}.\n")
+        return
+    lines = defaultdict(float)
+    by_model = defaultdict(lambda: defaultdict(float))
+    sessions = defaultdict(lambda: defaultdict(float))
+    tools = defaultdict(lambda: defaultdict(float))
+    sizes = defaultdict(lambda: defaultdict(int))
+    reads = defaultdict(lambda: [0, 0])          # bucket -> [full reads, later edited]
+    shunt = defaultdict(float)                   # threshold -> movable cost
+    unknown, threads, recorded = set(), [], {}
+    rewrites = defaultdict(float)
+    n_calls = think_cost = 0
+    for path in files:
+        th = claude_thread(path)
+        threads.append(th)
+        sub = "/subagents/" in path
+        rel = os.path.relpath(path, root).split(os.sep)
+        sid = rel[1] if sub else rel[-1][:-6]
+        if th["cost_state"]:
+            recorded[path] = th["cost_state"].get("totalCostUSD", 0)
+        th_total = 0.0
+        for c in th["calls"]:
+            if not c["p"]:
+                unknown.add(c["model"])
+                continue
+            n_calls += 1
+            for k, v in call_cost(c).items():
+                lines[k] += v
+                by_model[c["model"]][k] += v
+                th_total += v
+            think_cost += c["think"] * c["p"][4] / 1e6
+        for k, c in enumerate(th["calls"]):
+            lost = rewrite(th, k) if c["p"] else 0
+            if lost:
+                cost = lost * (c["p"][2] if c["w1"] else c["p"][1]) / 1e6
+                idle = c["t"] and th["calls"][k - 1]["t"] and c["t"] - th["calls"][k - 1]["t"] > 3300
+                rewrites["after a pause over 55 min" if idle else "other (prefix changed)"] += cost
+        sessions[sid]["total"] += th_total
+        sessions[sid]["sub"] += th_total if sub else 0
+        for tid, chars, pos in th["results"]:
+            name, inp = th["uses"].get(tid, ("?", {}))
+            if pos >= len(th["calls"]) or not th["calls"][pos]["p"]:
+                continue
+            g, tok = tool_group(name), chars / CHARS_PER_TOKEN
+            cost = result_cost(th, pos, tok)
+            tools[g]["n"] += 1
+            tools[g]["tok"] += tok
+            tools[g]["cost"] += cost
+            tools[g]["sub_cost"] += cost if sub else 0
+            sizes[g][bucket(tok)] += 1
+            sessions[sid]["results"] += cost
+            later_edit = name == "Read" and any(e > pos for e in th["edits"].get(inp.get("file_path"), []))
+            if name == "Read" and not (inp.get("offset") or inp.get("limit")):
+                reads[bucket(tok)][0] += 1
+                reads[bucket(tok)][1] += later_edit
+            # What a size gate could move off this thread: big Read/Bash/Grep/MCP/WebFetch results,
+            # in the main thread, not counting reads of files edited later (those need exact text).
+            if not sub and g in ("Read", "Bash", "Grep", "MCP", "WebFetch") and not later_edit:
+                for thr in (2_000, 4_000, 8_000):
+                    if tok >= thr:
+                        shunt[thr, g if g in ("Read", "Bash") else "other"] += cost
+    total = sum(lines.values())
+    pct = lambda x: f"{100 * x / total:5.1f}%" if total else "  -"
+
+    print("== Claude Code ==")
+    print(f"{len(sessions)} sessions, {len(files)} transcript files "
+          f"({sum('/subagents/' in f for f in files)} subagent), {n_calls} API calls.")
+    if unknown:
+        print(f"No price for: {', '.join(sorted(unknown))}. Those calls are left out.")
+    print(f"\nCost at API list prices: ${total:,.2f}")
+    if recorded:
+        print(f"  check: Claude Code's own cost record says ${sum(recorded.values()):,.2f}"
+              f" ({len(recorded)} of {len(sessions)} sessions keep one)")
+    print("\nBy cost line:")
+    for k in ("output", "cache_write", "cache_read", "input"):
+        print(f"  {k:<12} ${lines[k]:>8,.2f} {pct(lines[k])}")
+    print(f"  (thinking   ${think_cost:>8,.2f} {pct(think_cost)}, part of output)")
+    print("\nBy model:")
+    for m, v in sorted(by_model.items(), key=lambda kv: -sum(kv[1].values())):
+        print(f"  {m:<18} ${sum(v.values()):>8,.2f} {pct(sum(v.values()))}")
+    print("\nCache re-writes (context written again at the write price; part of cache_write above,\n"
+          "and the tool results below include their share of it):")
+    for k, v in sorted(rewrites.items()):
+        print(f"  {k:<26} ${v:>7,.2f} {pct(v)}")
+    sub_total = sum(s["sub"] for s in sessions.values())
+    print(f"  subagent threads ${sub_total:,.2f} {pct(sub_total)} of the total")
+
+    rate, n = calibrate(threads)
+    if rate:
+        print(f"\nTool results (tokens = chars / {CHARS_PER_TOKEN}; measured {rate:.2f} chars per written token"
+              f" on {n} large results):")
+    else:
+        print(f"\nTool results (tokens = chars / {CHARS_PER_TOKEN}):")
+    print(f"  {'tool':<12}{'results':>8}{'tokens':>11}{'cost':>10}{'share':>8}  (in subagents)")
+    tr_total = 0.0
+    for g, v in sorted(tools.items(), key=lambda kv: -kv[1]["cost"]):
+        tr_total += v["cost"]
+        if v["cost"] >= 0.005 * total:
+            print(f"  {g:<12}{int(v['n']):>8}{int(v['tok']):>11,}{'$%.2f' % v['cost']:>10}{pct(v['cost']):>8}  ${v['sub_cost']:.2f}")
+    print(f"  {'all tools':<12}{'':>19}{'$%.2f' % tr_total:>10}{pct(tr_total):>8}")
+
+    print("\nResult sizes (tokens):")
+    cols = [bucket(lo) for lo, _ in BUCKETS]
+    print("  " + f"{'tool':<10}" + "".join(f"{c:>9}" for c in cols))
+    for g in ("Read", "Bash", "Grep", "MCP", "Agent", "WebFetch"):
+        if g in sizes:
+            print("  " + f"{g:<10}" + "".join(f"{sizes[g].get(c, 0):>9}" for c in cols))
+
+    print("\nFull-file Reads later edited in the same thread (double-read risk):")
+    for c in cols:
+        full, ed = reads.get(c, (0, 0))
+        if full:
+            print(f"  {c:<8} {ed:>4} of {full:<4} {100 * ed / full:4.0f}%")
+
+    print("\nMain-thread reading a size gate could move to a cheap model (upper bound, before worker cost):")
+    for thr in (2_000, 4_000, 8_000):
+        t = sum(shunt[thr, g] for g in ("Read", "Bash", "other"))
+        print(f"  results >= {thr // 1000}k tokens: ${t:>6,.2f} {pct(t)}  (Read ${shunt[thr, 'Read']:.2f},"
+              f" Bash ${shunt[thr, 'Bash']:.2f}, other ${shunt[thr, 'other']:.2f})")
+
+    shares = sorted(s["results"] / s["total"] for s in sessions.values() if s["total"] >= 0.5)
+    if shares:
+        q = lambda f: shares[min(len(shares) - 1, int(f * len(shares)))]
+        print(f"\nPer session (sessions over $0.50, n={len(shares)}): tool results are"
+              f" {100 * q(0.5):.0f}% of cost at the median, {100 * q(0.75):.0f}% at p75, {100 * shares[-1]:.0f}% at most.")
+    print()
+
+
+# ---------- GitHub Copilot CLI ----------
+
+def profile_copilot(root, since):
+    files = [os.path.join(root, d, "events.jsonl") for d in os.listdir(root)
+             if os.path.isfile(os.path.join(root, d, "events.jsonl"))
+             and os.path.getmtime(os.path.join(root, d, "events.jsonl")) >= since]
+    if not files:
+        print(f"== Copilot CLI ==\nNo sessions under {root}.\n")
+        return
+    models = defaultdict(lambda: defaultdict(float))
+    tools = defaultdict(lambda: defaultdict(float))
+    prem = aiu = prompt_total = 0.0
+    def flush(names, results, end):
+        for tid, chars, pos in results:
+            g, tok = tool_group(names.get(tid, "?")), chars / CHARS_PER_TOKEN
+            tools[g]["n"] += 1
+            tools[g]["prompt_tok"] += tok * (end - pos)  # resent with every later call until compaction
+
+    for path in files:
+        names, results, calls, last_ckpt = {}, [], 0, None
+        for r in read_jsonl(path):
+            t, d = r.get("type"), r.get("data") or {}
+            if t == "tool.execution_start":
+                names[d.get("toolCallId")] = d.get("toolName") or "?"
+            elif t == "tool.execution_complete":
+                res = d.get("result") or {}
+                results.append((d.get("toolCallId"), len(str(res.get("content", ""))), calls))
+            elif t == "session.usage_record":
+                u = d.get("usage") or {}
+                m = models[u.get("model", "?")]
+                m["calls"] += 1
+                m["user_calls"] += u.get("initiator") == "user"
+                for k in ("inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens", "reasoningTokens"):
+                    m[k] += u.get(k) or 0
+                prompt_total += u.get("inputTokens") or 0
+                calls += 1
+            elif t == "session.usage_checkpoint":
+                last_ckpt = d
+            elif t == "session.compaction_complete":
+                flush(names, results, calls)
+                results = []
+        flush(names, results, calls)
+        if last_ckpt:
+            prem += last_ckpt.get("totalPremiumRequests") or 0
+            aiu += (last_ckpt.get("totalNanoAiu") or 0) / 1e9
+    print("== Copilot CLI ==")
+    print(f"{len(files)} sessions. Premium requests {prem:.2f}, AI units {aiu:,.1f}.")
+    print(f"  {'model':<20}{'calls':>7}{'by user':>9}{'prompt tok':>12}{'cache read':>12}{'output':>9}")
+    for name, m in sorted(models.items(), key=lambda kv: -kv[1]["inputTokens"]):
+        print(f"  {name:<20}{int(m['calls']):>7}{int(m['user_calls']):>9}{int(m['inputTokens']):>12,}"
+              f"{int(m['cacheReadTokens']):>12,}{int(m['outputTokens']):>9,}")
+    tr = sum(v["prompt_tok"] for v in tools.values())
+    if prompt_total:
+        print(f"Tool results make up about {100 * tr / prompt_total:.0f}% of all prompt tokens. By tool:")
+        for g, v in sorted(tools.items(), key=lambda kv: -kv[1]["prompt_tok"])[:6]:
+            print(f"  {g:<20}{int(v['n']):>6} results {100 * v['prompt_tok'] / prompt_total:5.1f}%")
+    print("Premium requests count only user-initiated calls, so on that billing reading costs nothing extra;\n"
+          "on usage-based billing (AI units) prompt tokens are what you pay for.\n")
+
+
+def selftest():
+    import tempfile
+    d = tempfile.mkdtemp()
+    lines = [
+        {"type": "assistant", "message": {"id": "m1", "model": "claude-opus-5-5", "usage": {
+            "input_tokens": 0, "cache_creation_input_tokens": 1000, "cache_read_input_tokens": 0, "output_tokens": 100,
+            "cache_creation": {"ephemeral_1h_input_tokens": 1000}},
+            "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "a"}}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "x" * 3500}]}},
+        {"type": "assistant", "message": {"id": "m2", "model": "claude-opus-5-5", "usage": {
+            "input_tokens": 0, "cache_creation_input_tokens": 1100, "cache_read_input_tokens": 1000, "output_tokens": 10,
+            "cache_creation": {"ephemeral_1h_input_tokens": 1100}}, "content": []}},
+        {"type": "assistant", "message": {"id": "m3", "model": "claude-opus-5-5", "usage": {
+            "input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 2100, "output_tokens": 10},
+            "content": []}},
+    ]
+    p = os.path.join(d, "s.jsonl")
+    with open(p, "w") as f:
+        f.write("\n".join(json.dumps(x) for x in lines))
+    th = claude_thread(p)
+    assert len(th["calls"]) == 3 and th["results"] == [("t1", 3500, 1)]
+    # 1000 tokens: written once at the 1-hour price ($8/MTok), then read once ($0.20/MTok).
+    assert abs(result_cost(th, 1, 1000) - (1000 * 8 + 1000 * 0.2) / 1e6) < 1e-12
+    c = call_cost(th["calls"][0])
+    assert abs(c["cache_write"] - 1000 * 8 / 1e6) < 1e-12 and abs(c["output"] - 100 * 20 / 1e6) < 1e-12
+    assert price("claude-haiku-5-5", 200_000) == HAIKU_LONG
+    print("selftest ok")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--days", type=float, default=30)
+    ap.add_argument("--claude", default=os.path.expanduser("~/.claude/projects"))
+    ap.add_argument("--copilot", default=os.path.expanduser("~/.copilot/session-state"))
+    ap.add_argument("--selftest", action="store_true")
+    a = ap.parse_args()
+    if a.selftest:
+        selftest()
+        sys.exit()
+    since = time.time() - a.days * 86400
+    if os.path.isdir(a.claude):
+        profile_claude(a.claude, since)
+    if os.path.isdir(a.copilot):
+        profile_copilot(a.copilot, since)

@@ -1,0 +1,6 @@
+{
+  "name": "shunt",
+  "description": "Hands bulk reading and pattern-following code to a cheap model, so the expensive main model only sees the answer. Warns before an expensive resume after a long pause.",
+  "author": { "name": "Adrian Zvizdenco" },
+  "version": "0.0.1"
+}

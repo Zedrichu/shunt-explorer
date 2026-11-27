@@ -1,0 +1,49 @@
+# shellcheck shell=sh
+# shunt settings, sourced by the hooks. POSIX sh and awk; no jq needed.
+#
+# Two files, read the same way:
+#   - the plugin's own shunt.toml, which holds and documents the defaults;
+#   - yours: $SHUNT_CONFIG, else ~/.claude/shunt.toml. Yours wins.
+# Both use a subset of TOML: comments, [sections], and one key = value per
+# line, where a value is a number, true or false, or a "string". Other lines
+# are ignored.
+#
+# shunt_get KEY prints the first value it finds: in your file's
+# [env.<harness>], then its top; then the same two places in the defaults.
+# shunt_default KEY looks in the defaults only. Set $SHUNT_HARNESS before
+# sourcing this if the harness isn't Claude Code.
+
+shunt_flatten() { # FILE -> lines of section|key|value
+  [ -f "$1" ] || return 0
+  awk '
+    { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") }
+    /^\[[A-Za-z0-9_.-]+\]$/ { section = substr($0, 2, length($0) - 2); next }
+    /^[A-Za-z0-9_-]+[ \t]*=/ {
+      key = $0; sub(/[ \t]*=.*/, "", key)
+      val = $0; sub(/^[^=]*=[ \t]*/, "", val)
+      if (val ~ /^"/) { sub(/^"/, "", val); sub(/".*/, "", val) } # "string"
+      else sub(/[ \t]*#.*/, "", val)                              # number or boolean
+      print section "|" key "|" val
+    }' "$1"
+}
+
+shunt_lookup() { # FLAT SECTION KEY
+  printf '%s\n' "$1" | awk -F'|' -v s="$2" -v k="$3" '$1 == s && $2 == k { print $3; exit }'
+}
+
+shunt_defaults=$(shunt_flatten "$(dirname "$0")/../shunt.toml")
+shunt_user=$(shunt_flatten "${SHUNT_CONFIG:-$HOME/.claude/shunt.toml}")
+shunt_env="env.${SHUNT_HARNESS:-claude-code}"
+
+shunt_default() {
+  v=$(shunt_lookup "$shunt_defaults" "$shunt_env" "$1")
+  [ -n "$v" ] || v=$(shunt_lookup "$shunt_defaults" "" "$1")
+  printf '%s\n' "$v"
+}
+
+shunt_get() {
+  v=$(shunt_lookup "$shunt_user" "$shunt_env" "$1")
+  [ -n "$v" ] || v=$(shunt_lookup "$shunt_user" "" "$1")
+  [ -n "$v" ] || v=$(shunt_default "$1")
+  printf '%s\n' "$v"
+}

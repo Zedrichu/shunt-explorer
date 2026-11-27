@@ -1,0 +1,89 @@
+#!/bin/sh
+# shellcheck disable=SC2329 # the case_* functions are called by name, below
+# Live checks of the whole flow, in real headless Claude Code sessions with
+# this repository loaded as a plugin. Paid: about $0.20 a run at API prices,
+# each session capped by SHUNT_LIVE_BUDGET. Needs claude, jq and git.
+#
+# Run it outside Claude Code's sandbox: inside it, a nested session can't
+# create its session folder and no hook starts.
+#
+# usage: tests/live/run [case...]    cases: gate writer model pause (default: all)
+set -u
+root=$(cd "$(dirname "$0")/../.." && pwd)
+t=$(mktemp -d)
+cap=${SHUNT_LIVE_BUDGET:-0.30}
+main=${SHUNT_LIVE_MODEL:-haiku} # the main model; haiku keeps the run cheap
+fail=0
+echo "work dir: $t"
+
+# A throwaway repository: a large document, a module and one test to copy.
+mkdir -p "$t/repo/docs" "$t/repo/src" "$t/repo/tests"
+cp "$root/PLAN.md" "$t/repo/docs/PLAN.md"
+printf 'def add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a - b\n' >"$t/repo/src/calc.py"
+printf 'from src.calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n' >"$t/repo/tests/test_add.py"
+git -C "$t/repo" init -q
+
+run() { # NAME PROMPT [claude args...] -> $t/NAME.jsonl
+  name=$1 prompt=$2
+  shift 2
+  (cd "$t/repo" && claude -p --plugin-dir "$root" --model "$main" --max-budget-usd "$cap" \
+    --output-format stream-json --verbose "$@" "$prompt") >"$t/$name.jsonl" 2>"$t/$name.err"
+}
+expect() { # NAME DESCRIPTION JQ-FILTER (over all events of the session, as one array)
+  if jq -e -s "$3" "$t/$1.jsonl" >/dev/null 2>&1; then
+    echo "ok   $1: $2"
+  else
+    echo "FAIL $1: $2"
+    fail=1
+  fi
+}
+# jq helpers over the event array
+tool_calls='[.[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")]'
+results='[.[] | select(.type == "user") | .message.content[]? | select(.type == "tool_result") | .content | tostring]'
+sub_models='[.[] | select(.type == "assistant" and .parent_tool_use_id != null) | .message.model]'
+cost='[.[] | select(.type == "result") | .total_cost_usd] | add // 0'
+
+case_gate() {
+  run gate "Call the Read tool on docs/PLAN.md with no offset and no limit. If that is refused, follow the reason you get. Then answer in three bullets: what were the Phase 0 results?"
+  expect gate "the gate denies the whole read" "$results | any(test(\"shunt: that is about\"))"
+  expect gate "the main model asks shunt:reader" "$tool_calls | any(.name == \"Agent\" and .input.subagent_type == \"shunt:reader\")"
+  expect gate "the reader runs on Haiku" "$sub_models | length > 0 and all(test(\"haiku\"))"
+  expect gate "the session ends with an answer" '[.[] | select(.type == "result")] | .[-1].is_error == false'
+}
+
+case_writer() {
+  run writer "Use the shunt:writer agent to write tests/test_sub.py: tests for sub() in src/calc.py, following tests/test_add.py." \
+    --permission-mode acceptEdits
+  expect writer "the main model asks shunt:writer" "$tool_calls | any(.name == \"Agent\" and .input.subagent_type == \"shunt:writer\")"
+  expect writer "the writer runs on Haiku" "$sub_models | length > 0 and all(test(\"haiku\"))"
+  if grep -q 'sub(' "$t/repo/tests/test_sub.py" 2>/dev/null; then echo "ok   writer: tests/test_sub.py written"; else
+    echo "FAIL writer: tests/test_sub.py written"
+    fail=1
+  fi
+}
+
+case_model() {
+  printf '[env.claude-code]\nreader_model = "sonnet"\n' >"$t/sonnet.toml"
+  SHUNT_CONFIG="$t/sonnet.toml" run model "Use the shunt:reader agent to find out what docs/PLAN.md says about why the read gate's threshold is 16k tokens. Answer in two sentences."
+  expect model "the main model asks shunt:reader" "$tool_calls | any(.name == \"Agent\" and .input.subagent_type == \"shunt:reader\")"
+  expect model "the reader runs on the configured Sonnet" "$sub_models | length > 0 and all(test(\"sonnet\"))"
+}
+
+case_pause() {
+  run pause1 "Reply with the word ready."
+  sid=$(jq -r 'select(.type == "result") | .session_id' "$t/pause1.jsonl")
+  printf 'pause_minutes = 0\npause_min_tokens = 1\n' >"$t/pause.toml"
+  SHUNT_CONFIG="$t/pause.toml" run pause2 "Reply with the word again." --resume "$sid"
+  SHUNT_CONFIG="$t/pause.toml" run pause3 "Reply with the word again." --resume "$sid"
+  expect pause2 "the first prompt after the pause is stopped" '[.[] | select(.type == "result") | .result] | any(test("shunt: this session"))'
+  expect pause3 "the same prompt sent again goes through" '[.[] | select(.type == "result") | .result] | all(test("shunt: this session") | not)'
+}
+
+[ $# -gt 0 ] || set -- gate writer model pause
+for c in "$@"; do "case_$c"; done
+
+total=0
+for f in "$t"/*.jsonl; do total=$(jq -s "$cost" "$f" | awk -v t="$total" '{ print t + $1 }'); done
+echo "cost of this run: \$$total (API prices); transcripts in $t"
+[ $fail = 0 ] && echo "all live checks pass"
+exit $fail

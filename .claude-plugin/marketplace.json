@@ -1,0 +1,12 @@
+{
+  "name": "shunt-skill",
+  "description": "Shunt: spend fewer tokens of the expensive model on reading.",
+  "owner": { "name": "Adrian Zvizdenco" },
+  "plugins": [
+    {
+      "name": "shunt",
+      "source": "./",
+      "description": "Hands bulk reading and pattern-following code to a cheap model, so the expensive main model only sees the answer. Warns before an expensive resume after a long pause."
+    }
+  ]
+}
