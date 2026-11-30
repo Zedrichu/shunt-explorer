@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 0 profiler: where do agent sessions spend tokens, and how much of it is reading?
+"""Profiler: where do agent sessions spend tokens, and how much of it is reading?
 
 Reads Claude Code transcripts (~/.claude/projects) and GitHub Copilot CLI session logs
 (~/.copilot/session-state). Prints totals only: never paths, prompts, commands or code.

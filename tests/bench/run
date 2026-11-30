@@ -1,0 +1,36 @@
+#!/bin/sh
+# Benchmark: the eval cases tagged "reads", with shunt and without it (the
+# baseline arm of claude plugin eval), for each main model given. Prints mean
+# cost and mean quality score per case. The quality score leaves out the
+# routing graders, which only make sense with shunt. Paid: on Opus, about
+# $0.25 a run; 3 runs per arm and case can cost several dollars.
+# Run it outside Claude Code's sandbox. Needs claude and jq.
+#
+# usage: tests/bench/run [model...]    (default: opus; e.g. opus opusplan sonnet)
+# env:   SHUNT_BENCH_RUNS (3), SHUNT_BENCH_MAX_COST in USD per model (15),
+#        SHUNT_BENCH_TAG (reads)
+set -u
+root=$(cd "$(dirname "$0")/../.." && pwd)
+out=$(mktemp -d)
+[ $# -gt 0 ] || set -- opus
+
+for m in "$@"; do
+  echo "running $m ..." >&2
+  claude plugin eval "$root" --tag "${SHUNT_BENCH_TAG:-reads}" --model "$m" --runs "${SHUNT_BENCH_RUNS:-3}" \
+    --ablation with-without --scaffold --trust-plugin --no-publish -j 2 \
+    --max-cost-usd "${SHUNT_BENCH_MAX_COST:-15}" --output-dir "$out/$m" --json "$out/$m.json" >"$out/$m.log" 2>&1
+  [ -s "$out/$m.json" ] || echo "$m: no result, see $out/$m.log" >&2
+done
+
+printf '%-10s %-16s %10s %10s %7s %7s %7s\n' model case 'cost w/o' 'cost with' saving 'score w/o' 'with'
+for m in "$@"; do
+  [ -s "$out/$m.json" ] || continue
+  jq -r --arg m "$m" 'def mean(f): if length == 0 then 0 else (map(f) | add) / length end;
+    .cases[] | (.arms.without // []) as $o | (.arms.with // []) as $w
+    | [$m, .name, ($o | mean(.costUsd)), ($w | mean(.costUsd)), ($o | mean(.score)), ($w | mean(.score))] | @tsv' "$out/$m.json"
+done | awk -F'\t' '
+  { s = $3 > 0 ? sprintf("%6.0f%%", (1 - $4 / $3) * 100) : "     -"
+    printf "%-10s %-16s %10.4f %10.4f %7s %7.2f %7.2f\n", $1, $2, $3, $4, s, $5, $6
+    o[$1] += $3; w[$1] += $4 }
+  END { for (m in o) printf "%-10s %-16s %10.4f %10.4f %6.0f%%\n", m, "(all cases)", o[m], w[m], (o[m] > 0 ? (1 - w[m] / o[m]) * 100 : 0) }'
+echo "results and reports in $out"

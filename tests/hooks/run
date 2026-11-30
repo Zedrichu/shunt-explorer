@@ -19,6 +19,16 @@ awk 'BEGIN { for (i = 0; i < 1250; i++) print "line " i " of a large text file, 
 printf 'small\n' >"$t/repo/small.txt"
 head -c 60000 /dev/urandom >"$t/repo/big.bin"
 cp "$t/repo/big.txt" "$t/repo/big\"q.txt"
+cp "$t/repo/big.txt" "$t/repo/big file.txt"
+cp "$t/repo/big.txt" "$t/repo/win\\big.txt" # a backslash, as in a Windows path
+tr -d '\n' <"$t/repo/big.txt" >"$t/repo/min.js" # minified: one long line
+head -c 25000 "$t/repo/big.txt" >"$t/repo/half1.txt"
+cp "$t/repo/half1.txt" "$t/repo/half2.txt"
+head -c 2500 "$t/repo/big.txt" >"$t/repo/edge.txt" # 1000 tokens
+head -c 2497 "$t/repo/big.txt" >"$t/repo/under.txt" # 998 tokens
+: >"$t/repo/empty.txt"
+ln -s big.txt "$t/repo/link.txt"
+ln -s nowhere.txt "$t/repo/dangling.txt"
 
 conf() { # NAME, lines of TOML -> a config file for SHUNT_CONFIG
   printf '%s\n' "$2" >"$t/$1.toml"
@@ -38,7 +48,14 @@ check() { # name, hook, expected, json, [env assignments...]
     *'"permissionDecision":"deny"'*) got=deny ;;
     *'"permissionDecision":"allow"'*) got=allow ;;
     *'"decision":"block"'*) got=block ;;
+    *'"decision":"deny"'*) got=deny ;; # Antigravity
     *) got="other: $out" ;;
+    esac
+    # The one allow is the Agent branch's: an allow skips the user's permission prompt.
+    case $got:$json in allow:*'"tool_name":"Agent"'* | allow:*'"tool_name":"Task"'*) ;; allow:*)
+      echo "FAIL $name ($mode): an allow outside the Agent branch"
+      fail=1
+      ;;
     esac
     exp=$want
     case $want in *-jq) [ $mode = jq ] && exp=${want%-jq} || exp=none ;; esac
@@ -58,36 +75,73 @@ b() { printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool
 a() { printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"subagent_type":"%s","description":"d","prompt":"p"}}' "$t/repo" "$1"; }
 
 # Read gate
-check "read large file whole" gate.sh deny "$(r "$t/repo/big.txt")"
-check "read a section" gate.sh none "$(r "$t/repo/big.txt" ',"offset":10,"limit":50')"
-check "read a section with allow_large" gate.sh deny "$(r "$t/repo/big.txt" ',"limit":50,"allow_large":true')"
-check "read small file" gate.sh none "$(r "$t/repo/small.txt")"
-check "read binary file" gate.sh none "$(r "$t/repo/big.bin")"
-check "read missing file" gate.sh none "$(r "$t/repo/nope.txt")"
-check "shunt reader reads" gate.sh none "$(r "$t/repo/big.txt" '' ',"agent_id":"a1","agent_type":"shunt:reader"')"
-check "other subagent reads" gate.sh none "$(r "$t/repo/big.txt" '' ',"agent_id":"a1","agent_type":"other:helper"')"
-check "main thread under --agent" gate.sh deny "$(r "$t/repo/big.txt" '' ',"agent_type":"my-agent"')"
-check "escaped quote in path" gate.sh deny-jq "$(r "$t/repo/big\\\"q.txt")"
-check "turned off" gate.sh none "$(r "$t/repo/big.txt")" SHUNT_OFF=1
-check "cat large, relative path" gate.sh deny "$(b 'cat big.txt')"
-check "cat -n large" gate.sh deny "$(b 'cat -n big.txt')"
-check "cat small" gate.sh none "$(b 'cat small.txt')"
-check "cat piped" gate.sh none "$(b 'cat big.txt | grep 7')"
-check "cat redirected" gate.sh none "$(b 'cat big.txt > copy.txt')"
-check "head of large" gate.sh none "$(b 'head -n 50 big.txt')"
-check "chained" gate.sh none "$(b 'cd /tmp && cat big.txt')"
-check "other tool" gate.sh none '{"tool_name":"Grep","tool_input":{"pattern":"x"}}'
+check "read large file whole" gate-claude.sh deny "$(r "$t/repo/big.txt")"
+check "read a section" gate-claude.sh none "$(r "$t/repo/big.txt" ',"offset":10,"limit":50')"
+check "read a section with allow_large" gate-claude.sh deny "$(r "$t/repo/big.txt" ',"limit":50,"allow_large":true')"
+check "read small file" gate-claude.sh none "$(r "$t/repo/small.txt")"
+check "read binary file" gate-claude.sh none "$(r "$t/repo/big.bin")"
+check "read missing file" gate-claude.sh none "$(r "$t/repo/nope.txt")"
+check "shunt reader reads" gate-claude.sh none "$(r "$t/repo/big.txt" '' ',"agent_id":"a1","agent_type":"shunt:reader"')"
+check "other subagent reads" gate-claude.sh none "$(r "$t/repo/big.txt" '' ',"agent_id":"a1","agent_type":"other:helper"')"
+check "main thread under --agent" gate-claude.sh deny "$(r "$t/repo/big.txt" '' ',"agent_type":"my-agent"')"
+check "escaped quote in path" gate-claude.sh deny-jq "$(r "$t/repo/big\\\"q.txt")"
+check "turned off" gate-claude.sh none "$(r "$t/repo/big.txt")" SHUNT_OFF=1
+check "cat large, relative path" gate-claude.sh deny "$(b 'cat big.txt')"
+check "cat -n large" gate-claude.sh deny "$(b 'cat -n big.txt')"
+check "cat small" gate-claude.sh none "$(b 'cat small.txt')"
+check "cat piped" gate-claude.sh none "$(b 'cat big.txt | grep 7')"
+check "cat redirected" gate-claude.sh none "$(b 'cat big.txt > copy.txt')"
+check "head of large" gate-claude.sh none "$(b 'head -n 50 big.txt')"
+check "chained" gate-claude.sh none "$(b 'cd /tmp && cat big.txt')"
+check "other tool" gate-claude.sh none '{"tool_name":"Grep","tool_input":{"pattern":"x"}}'
+
+# Ported from Spotify's shunt (hook-evals.json, bash-hook-evals.json), under
+# shunt's rules: a threshold in tokens, not lines; only limit marks a section,
+# since offset alone still reads to the end; head and tail print a part.
+check "read empty file" gate-claude.sh none "$(r "$t/repo/empty.txt")"
+check "read with offset, no limit" gate-claude.sh deny "$(r "$t/repo/big.txt" ',"offset":100')"
+check "read with offset 0" gate-claude.sh deny "$(r "$t/repo/big.txt" ',"offset":0')"
+check "read with limit 0" gate-claude.sh none "$(r "$t/repo/big.txt" ',"limit":0')" # as Spotify's: any limit is a section
+check "read, empty path" gate-claude.sh none "$(r '')"
+check "read, no file_path" gate-claude.sh none "{\"cwd\":\"$t/repo\",\"tool_name\":\"Read\",\"tool_input\":{}}"
+check "tail of large" gate-claude.sh none "$(b 'tail big.txt')"
+check "head -100 of large" gate-claude.sh none "$(b 'head -100 big.txt')"
+check "less large" gate-claude.sh deny "$(b 'less big.txt')"
+check "more large" gate-claude.sh deny "$(b 'more big.txt')"
+check "bat large" gate-claude.sh deny "$(b 'bat big.txt')"
+check "not a read" gate-claude.sh none "$(b 'git status')"
+check "grep large" gate-claude.sh none "$(b "grep -n 'line 7' big.txt")"
+check "cat, double-quoted path" gate-claude.sh deny-jq "$(b 'cat \"big.txt\"')"
+check "cat, single-quoted path" gate-claude.sh deny "$(b "cat 'big.txt'")"
+check "cat missing file" gate-claude.sh none "$(b 'cat nope.txt')"
+check "empty command" gate-claude.sh none "$(b '')"
+check "bash, no command" gate-claude.sh none "{\"cwd\":\"$t/repo\",\"tool_name\":\"Bash\",\"tool_input\":{}}"
+
+# Edge cases
+check "minified file" gate-claude.sh deny "$(r "$t/repo/min.js")"
+check "symlink to a large file" gate-claude.sh deny "$(r "$t/repo/link.txt")"
+check "dangling symlink" gate-claude.sh none "$(r "$t/repo/dangling.txt")"
+check "read, path with spaces" gate-claude.sh deny "$(r "$t/repo/big file.txt")"
+check "cat, path with spaces, single quotes" gate-claude.sh deny "$(b "cat 'big file.txt'")"
+check "cat, path with spaces, double quotes" gate-claude.sh deny-jq "$(b 'cat \"big file.txt\"')"
+check "backslash in path (Windows)" gate-claude.sh deny-jq "$(r "$t/repo/win\\\\big.txt")"
+check "cat of two files, large together" gate-claude.sh deny "$(b 'cat half1.txt half2.txt')"
+check "cat of one of them" gate-claude.sh none "$(b 'cat half1.txt')"
 
 # Settings
-check "threshold raised" gate.sh none "$(r "$t/repo/big.txt")" "$(conf c1 'read_min_tokens = 30000  # comment')"
-check "gate off" gate.sh none "$(r "$t/repo/big.txt")" "$(conf c2 'gate = false')"
-check "threshold in env section" gate.sh none "$(r "$t/repo/big.txt")" "$(conf c3 '[env.claude-code]
+check "threshold raised" gate-claude.sh none "$(r "$t/repo/big.txt")" "$(conf c1 'read_min_tokens = 30000  # comment')"
+check "gate off" gate-claude.sh none "$(r "$t/repo/big.txt")" "$(conf c2 'gate = false')"
+check "threshold in env section" gate-claude.sh none "$(r "$t/repo/big.txt")" "$(conf c3 '[env.claude-code]
 read_min_tokens = 30000')"
-check "other harness's section" gate.sh deny "$(r "$t/repo/big.txt")" "$(conf c4 '[env.copilot]
+check "other harness's section" gate-claude.sh deny "$(r "$t/repo/big.txt")" "$(conf c4 '[env.copilot]
 read_min_tokens = 30000')"
-check "env section wins over the top" gate.sh none "$(r "$t/repo/big.txt")" "$(conf c5 'read_min_tokens = 16000
+check "env section wins over the top" gate-claude.sh none "$(r "$t/repo/big.txt")" "$(conf c5 'read_min_tokens = 16000
 [env.claude-code]
 read_min_tokens = 30000')"
+check "threshold lowered" gate-claude.sh deny "$(r "$t/repo/half1.txt")" "$(conf c6 'read_min_tokens = 5000')"
+check "threshold not a number" gate-claude.sh deny "$(r "$t/repo/big.txt")" "$(conf c7 'read_min_tokens = "abc"')"
+check "exactly at the threshold" gate-claude.sh deny "$(r "$t/repo/edge.txt")" "$(conf c8 'read_min_tokens = 1000')"
+check "just under the threshold" gate-claude.sh none "$(r "$t/repo/under.txt")" "$(conf c8 'read_min_tokens = 1000')"
 
 # Model of shunt's agents
 check "reader, default model" gate.sh none "$(a shunt:reader)"
@@ -95,19 +149,20 @@ check "reader, model from settings" gate.sh allow-jq "$(a shunt:reader)" "$(conf
 reader_model = "sonnet"')"
 printf '%s' "$jq_out" | jq -e '.hookSpecificOutput.updatedInput == {"subagent_type":"shunt:reader","description":"d","prompt":"p","model":"sonnet"}' >/dev/null ||
   { echo "FAIL reader, model from settings: wrong updatedInput: $jq_out"; fail=1; }
-check "writer, model from settings" gate.sh allow-jq "$(a shunt:writer)" "$(conf m2 '[env.claude-code]
+check "retired writer is not overridden" gate-claude.sh none "$(a shunt:writer)" "$(conf m2 '[env.claude-code]
+reader_model = "sonnet"
 writer_model = "sonnet"')"
-check "full model ID is not an alias" gate.sh none "$(a shunt:reader)" "$(conf m3 '[env.claude-code]
+check "full model ID is not an alias" gate-claude.sh none "$(a shunt:reader)" "$(conf m3 '[env.claude-code]
 reader_model = "claude-haiku-5-5"')"
-check "someone else's agent" gate.sh none "$(a Explore)" "$(conf m4 '[env.claude-code]
+check "someone else's agent" gate-claude.sh none "$(a Explore)" "$(conf m4 '[env.claude-code]
+reader_model = "sonnet"')"
+check "another plugin's reader is not overridden" gate-claude.sh none "$(a other-plugin:reader)" "$(conf m4 '[env.claude-code]
 reader_model = "sonnet"')"
 
-# The agent files must say what shunt.toml's defaults say.
-for ag in reader writer; do
-  want=$(SHUNT_CONFIG=/nonexistent sh -c '. "$(dirname "$0")/config"; shunt_default "$1"' "$root/hooks/gate.sh" "${ag}_model")
-  got=$(sed -n 's/^model: *//p' "$root/agents/$ag.md")
-  [ "$got" = "$want" ] || { echo "FAIL agents/$ag.md says model: $got, shunt.toml says $want"; fail=1; }
-done
+# The reader file must say what shunt.toml's default says.
+want=$(SHUNT_CONFIG=/nonexistent sh -c '. "$(dirname "$0")/config"; shunt_default reader_model' "$root/hooks/gate-claude.sh")
+got=$(sed -n 's/^model: *//p' "$root/agents/reader.md")
+[ "$got" = "$want" ] || { echo "FAIL agents/reader.md says model: $got, shunt.toml says $want"; fail=1; }
 
 # Pause guard: a transcript whose last model call ended $1 minutes ago with a
 # context of $2 tokens.

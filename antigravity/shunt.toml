@@ -1,0 +1,35 @@
+# shunt settings: the defaults, which the plugin reads from this file.
+#
+# To change one, put it in your own file: ~/.claude/shunt.toml, or the file
+# that $SHUNT_CONFIG names. Yours only needs the keys you change. Format: a
+# subset of TOML, with one key = value per line.
+#
+# Where a key is looked up, first match wins: your [env.<harness>], the top of
+# your file, then this file's [env.<harness>] and top.
+
+# The read gate stops a whole read of a text file over this many tokens and
+# points the main model to shunt-reader:reader. It is about 2.5 characters a token,
+# so 16000 is about 40 KB, or 1,000 lines of code. Why 16000: PLAN.md §4.4.
+read_min_tokens = 16000
+gate = true
+
+# The pause guard warns once when you resume a session after this many
+# minutes, if its context is at least this many tokens.
+pause_minutes = 60
+pause_min_tokens = 50000
+pause_guard = true
+
+# The cheap reader model each harness hands bulk reading to.
+[env.claude-code]
+# An alias: haiku, sonnet, opus or fable. Claude Code maps an alias to a model
+# ID per provider;
+reader_model = "haiku"
+
+[env.copilot]
+# A model ID from Copilot's model list. Copilot reads it from the agent
+# files, so run scripts/build-harnesses.sh after changing it here.
+reader_model = "claude-haiku-5.5"
+
+[env.antigravity]
+# A tier: inherit, flash or pro. Read from the agent files, as for Copilot.
+reader_model = "flash"

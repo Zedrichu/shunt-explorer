@@ -1,11 +1,11 @@
 ---
 name: shunt
-description: Keeps bulk reading and long command output out of this session's context by handing them to the cheap shunt:reader and shunt:writer agents. Use before reading a large file or log, reading across many files, running a command with long output, or writing a file that follows an existing pattern. Not for debugging, or for code you are about to edit.
+description: Keeps bulk reading and long command output out of this session's context by handing them to the cheap shunt:reader agent. Use for bulk summaries of documents or factual extraction from large files, logs, command outputs or broad file sets. Not for small lookups, debugging, further edits or code generation.
 ---
 
 # Shunt
 
-Everything you read stays in this session's context and is paid for again on every later turn, at the price of the model you run on. The `shunt:reader` and `shunt:writer` agents run on a cheap model in a context of their own and return only their answer.
+Bulk evidence stays in the cheap reader's context (the `shunt:reader` agent); only its cited answer enters yours.
 
 ## When to hand off
 
@@ -24,17 +24,17 @@ Everything you read stays in this session's context and is paid for again on eve
 
 ## How
 
-- **Reader.** Call the Agent tool with `subagent_type: shunt:reader`. Name the paths and ask one specific question, and say what you need back, for example: "In `src/auth/`, where is a session token validated, and what happens when it has expired? Give path:line for each step."
-- **Writer.** Call the Agent tool with `subagent_type: shunt:writer`. Give it a spec, a reference file whose conventions it should copy, and the target path. It replies with a report, not the code. Check its work by running the tests, and read first the parts it says it was unsure of.
-- Before you edit code the reader told you about, read the lines it cited, with offset and limit.
+Give the agent `shunt:reader` the paths, one self-contained question and the required answer shape. It does not see this conversation. For example, "Summarize docs/design.md in five bullets, citing path:line for each."
+
+Use the cited answer without rereading the same scope. If it is incomplete, ask a focused follow-up or inspect only the missing lines. Before editing code it identified, read the cited lines yourself.
 
 ## Long command output
 
-Run commands that print a lot, such as test suites, builds, installs and linters, with their output saved to a file:
+Save expected long output to a file:
 
 ```sh
 mkdir -p .shunt && printf '*\n' > .shunt/.gitignore
 <command> > .shunt/out.log 2>&1; echo "exit=$?"; tail -n 5 .shunt/out.log
 ```
 
-If the exit status and the last lines answer your question, you're done. If not, ask `shunt:reader` about `.shunt/out.log`, for example: "Which tests failed? For each, give the test name, the assertion message and the path:line it points to." Run commands with short output normally.
+Stop if the status and tail suffice. For bulk extraction, ask the reader for failure names, exact messages and locations. For debugging, inspect the relevant evidence yourself. Run short-output commands normally.

@@ -1,0 +1,53 @@
+# shellcheck shell=sh
+# The read gate's decision, shared by one gate script per harness: gate-claude.sh
+# (Claude Code), gate-copilot.sh and gate-antigravity.sh. Each of them reads
+# its harness's hook input, sources this file and config, calls shunt_gate, and
+# prints the denial in its harness's format. Harness details stay there.
+
+# Without jq, read plain values from the compact JSON in $input. A value with
+# an escaped character doesn't match, reads as empty, and the gate makes no
+# decision.
+# shellcheck disable=SC2154 # $input is set by the gate that sources this file
+shunt_str() { printf '%s' "$input" | sed -n "s/.*\"$1\": *\"\([^\"\\\\]*\)\".*/\1/p" | head -n 1; }
+shunt_has() { printf '%s' "$input" | grep -q "\"$1\": *$2" && echo true; } # KEY VALUE-PATTERN
+
+# shunt_gate CWD read FILE READER HOW
+# shunt_gate CWD shell COMMAND READER HOW
+# Prints the reason to deny the call when it reads a large text file whole,
+# and nothing otherwise. READER names shunt's reader in this harness, and HOW
+# says how to read a part with its read tool. Needs config sourced. Call it in
+# $(...), since it changes the directory.
+shunt_gate() {
+  dir=$1 kind=$2 target=$3 reader=$4 how=$5
+  [ "$(shunt_get gate)" = false ] && return 0
+  min=$(shunt_get read_min_tokens)
+  case $min in '' | *[!0-9]*) min=16000 ;; esac
+  if [ -n "$dir" ]; then cd "$dir" 2>/dev/null || return 0; fi
+
+  if [ "$kind" = read ]; then
+    set -- "$target"
+  else
+    # Only a plain cat, bat, less or more of files. head, tail and sed -n print
+    # a part by design; pipes, redirects, chains and variables are left alone.
+    case $target in *'|'* | *'>'* | *'<'* | *';'* | *'&'* | *'$'* | *'`'*) return 0 ;; esac
+    set -f
+    # shellcheck disable=SC2046 # splitting into words is the point
+    set -- $(printf '%s' "$target" | tr -d "\"'") # words, with their quotes dropped
+    set +f
+    case ${1:-} in cat | bat | less | more) shift ;; *) return 0 ;; esac
+    [ -f "$*" ] && set -- "$*" # one path with spaces in it
+    how="read only the part you need with grep, head, tail or sed -n"
+  fi
+
+  bytes=0
+  for f in "$@"; do
+    case $f in -*) continue ;; esac
+    [ -f "$f" ] || continue
+    grep -Iq . "$f" 2>/dev/null || continue # binary or empty: a byte count says nothing about tokens
+    bytes=$((bytes + $(wc -c <"$f")))
+  done
+  tokens=$((bytes * 2 / 5)) # about 2.5 characters per token, measured on real tool output (PLAN.md §2.2)
+  [ "$tokens" -ge "$min" ] || return 0
+  printf 'shunt: that is about %sk tokens. For a bulk summary or factual extraction, ask %s a bounded question. For debugging, edits or small lookups, %s.' \
+    "$((tokens / 1000))" "$reader" "$how"
+}

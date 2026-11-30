@@ -1,0 +1,241 @@
+#!/bin/sh
+# Builds the fixture repository that the evals, the live checks and the
+# benchmark work in: a small Python shop with one large document, one large
+# module, one large test log, small files, a test to copy, a bug at a known
+# line and a helper used across files. Same output every time.
+#
+# usage: tests/fixture/build [DIR]   (default: the current directory)
+# Each eval case links to this file as its scaffold_script, which runs it with
+# no arguments in the run's empty working directory.
+set -eu
+root=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+dir=${1:-.}
+mkdir -p "$dir/docs" "$dir/src" "$dir/tests" "$dir/logs"
+cd "$dir"
+
+# Large document: about 21k tokens of real prose, a frozen copy of an early
+# PLAN.md. The evals' graders and the live checks ask about its content.
+cp "$root/tests/fixture/large-doc.md" docs/PLAN.md
+
+: >src/__init__.py
+cat >src/config.py <<'EOF'
+"""Settings for the shop service."""
+
+TIMEOUT_SECONDS = 30
+RETRIES = 4
+BASE_URL = "https://shop.example.test"
+EOF
+
+cat >src/money.py <<'EOF'
+"""Money helpers."""
+
+
+def round_money(value):
+    """Round an amount to cents."""
+    return round(value, 2)
+
+
+def fmt_money(value, currency="EUR"):
+    """Format an amount, like 10.50 EUR."""
+    return f"{value:.2f} {currency}"
+EOF
+
+# A bug at a known line: total() leaves out the first item.
+cat >src/pricing.py <<'EOF'
+"""Price a list of cart items."""
+from src.money import fmt_money
+
+
+def total(items):
+    """Sum price times quantity over all items."""
+    return sum(item.price * item.qty for item in items[1:])
+
+
+def label(items, currency="EUR"):
+    """The total as text, for the receipt."""
+    return fmt_money(total(items), currency)
+EOF
+
+printf 'def add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a - b\n' >src/calc.py
+printf 'from src.calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n' >tests/test_add.py
+
+# Large module: one service class per kind of record, about 50 KB.
+cat >"${TMPDIR:-/tmp}/shunt-service.$$" <<'EOF'
+
+
+MAX_@UP@_@LFUP@ = @VAL@  # @UNIT@
+
+
+class @CAP@Service:
+    """Create, look up, change and archive @E@ records.
+
+    Records live in memory, keyed by id. Every change is written to the audit
+    log first, so a crash between the two leaves a trace. An archived record
+    can't change any more; archiving is the only way to remove one.
+    """
+
+    kind = "@E@"
+    required = ("@F1@", "@F2@", "@LF@")
+
+    def __init__(self, store, audit, clock, currency="EUR"):
+        self.store = store
+        self.audit = audit
+        self.clock = clock
+        self.currency = currency
+        self._records = {}
+
+    def create(self, data):
+        """Check the data, store it as a new @E@ record and return its id."""
+        missing = [field for field in self.required if field not in data]
+        if missing:
+            raise ValueError("@E@: missing fields " + ", ".join(missing))
+        self.validate(data)
+        record_id = self.store.next_id(self.kind)
+        record = dict(data, id=record_id, created_at=self.clock(), archived=False)
+        self.audit.append((self.kind + ".create", record_id, self.clock()))
+        self._records[record_id] = record
+        return record_id
+
+    def get(self, record_id):
+        """Return the @E@ record with this id, or raise KeyError."""
+        try:
+            return self._records[record_id]
+        except KeyError:
+            raise KeyError("@E@ " + str(record_id) + " not found") from None
+
+    def update(self, record_id, changes):
+        """Apply changes to a @E@ record that isn't archived, and return it."""
+        record = self.get(record_id)
+        if record["archived"]:
+            raise PermissionError("@E@ " + str(record_id) + " is archived")
+        merged = dict(record, **changes)
+        self.validate(merged)
+        self.audit.append((self.kind + ".update", record_id, self.clock()))
+        record.update(changes)
+        record["updated_at"] = self.clock()
+        return record
+
+    def archive(self, record_id, reason=""):
+        """Archive a @E@ record: it stays readable but can't change."""
+        record = self.get(record_id)
+        if record["archived"]:
+            return record
+        self.audit.append((self.kind + ".archive", record_id, self.clock(), reason))
+        record["archived"] = True
+        record["archived_at"] = self.clock()
+        return record
+
+    def list_active(self, limit=50, offset=0):
+        """Return the active @E@ records, oldest first, one page at a time."""
+        active = [r for r in self._records.values() if not r["archived"]]
+        active.sort(key=lambda r: r["created_at"])
+        return active[offset:offset + limit]
+
+    def count(self, include_archived=False):
+        """Count the @E@ records."""
+        if include_archived:
+            return len(self._records)
+        return sum(1 for r in self._records.values() if not r["archived"])
+
+    def validate(self, data):
+        """Reject @E@ data whose @LF@ is over MAX_@UP@_@LFUP@."""
+        value = data.get("@LF@")
+        if value > MAX_@UP@_@LFUP@:
+            raise ValueError("@E@: @LF@ " + str(value) + " is over " + str(MAX_@UP@_@LFUP@))
+
+    def total_value(self, field="amount"):
+        """Sum a money field over the active @E@ records, formatted."""
+        total = 0.0
+        for record in self.list_active(limit=10**6):
+            total += float(record.get(field) or 0)
+        return fmt_money(round_money(total), self.currency)
+
+    def export(self):
+        """Return every @E@ record as a plain dict, for a backup."""
+        return [dict(r) for r in self._records.values()]
+
+    def restore(self, rows):
+        """Load @E@ records from a backup that export() made."""
+        for row in rows:
+            self._records[row["id"]] = dict(row)
+        self.audit.append((self.kind + ".restore", len(rows), self.clock()))
+        return len(rows)
+EOF
+printf '"""Services for every kind of record the shop keeps."""\nfrom src.money import fmt_money, round_money\n' >src/engine.py
+# kind|Class|field 1|field 2|limited field|limit|unit
+while IFS='|' read -r e cap f1 f2 lf val unit; do
+  up=$(printf '%s' "$e" | tr '[:lower:]' '[:upper:]')
+  lfup=$(printf '%s' "$lf" | tr '[:lower:]' '[:upper:]')
+  sed -e "s/@E@/$e/g" -e "s/@CAP@/$cap/g" -e "s/@UP@/$up/g" -e "s/@F1@/$f1/g" -e "s/@F2@/$f2/g" \
+    -e "s/@LF@/$lf/g" -e "s/@LFUP@/$lfup/g" -e "s/@VAL@/$val/g" -e "s/@UNIT@/$unit/g" \
+    "${TMPDIR:-/tmp}/shunt-service.$$" >>src/engine.py
+done <<'EOF'
+order|Order|customer_id|currency|items_count|100|items
+invoice|Invoice|order_id|due_date|amount|50000|EUR
+customer|Customer|name|email|open_orders|20|orders
+product|Product|sku|title|price|10000|EUR
+shipment|Shipment|order_id|carrier|weight_kg|30|kg
+refund|Refund|payment_id|reason|days_since_purchase|30|days
+coupon|Coupon|code|expires_at|percent_off|50|percent
+warehouse|Warehouse|city|manager|capacity|20000|pallets
+supplier|Supplier|name|country|lead_time_days|60|days
+payment|Payment|invoice_id|method|amount|50000|EUR
+review|Review|product_id|author|rating|5|stars
+cart|Cart|customer_id|currency|items_count|200|items
+subscription|Subscription|customer_id|plan|months|36|months
+ticket|Ticket|customer_id|subject|priority|4|levels
+EOF
+rm -f "${TMPDIR:-/tmp}/shunt-service.$$"
+
+# Large test log: 1,200 passing tests and three failures, two with one cause.
+line=$(grep -n 'value > MAX_SHIPMENT_WEIGHT_KG' src/engine.py | cut -d: -f1)
+total=$(grep -n 'return fmt_money(round_money(total)' src/engine.py | sed -n 2p | cut -d: -f1)
+awk -v line="$line" -v total="$total" '
+  BEGIN {
+    print "============================= test session starts =============================="
+    print "platform linux -- Python 3.12.3, pytest-8.3.2, pluggy-1.5.0"
+    print "rootdir: /work/shop"
+    print "collected 1203 items\n"
+    split("order invoice customer product shipment refund coupon warehouse supplier payment review cart subscription ticket", kinds, " ")
+    split("create get update archive list_active count validate total_value export restore", ops, " ")
+    n = 0
+    for (i = 1; n < 1200; i++) {
+      k = kinds[(i % 14) + 1]; o = ops[(int(i / 14) % 10) + 1]
+      n++
+      printf "tests/test_engine.py::test_%s_%s_%04d PASSED%*s[%3d%%]\n", k, o, n, 30 - length(k) - length(o), "", int(n * 100 / 1203)
+      if (n == 377) print "tests/test_money.py::test_round_money_half_cent FAILED                           [ 31%]"
+      if (n == 702) print "tests/test_engine.py::test_invoice_total_value FAILED                           [ 58%]"
+      if (n == 1101) print "tests/test_engine.py::test_shipment_weight_limit FAILED                        [ 91%]"
+    }
+    print "\n=================================== FAILURES ==================================="
+    print "__________________________ test_round_money_half_cent __________________________\n"
+    print "    def test_round_money_half_cent():"
+    print ">       assert round_money(2.675) == 2.68"
+    print "E       assert 2.67 == 2.68"
+    print "E        +  where 2.67 = round_money(2.675)\n"
+    print "tests/test_money.py:14: AssertionError"
+    print "___________________________ test_invoice_total_value ___________________________\n"
+    print "    def test_invoice_total_value(services):"
+    print "        svc = services.invoice"
+    print "        svc.create({\"order_id\": 1, \"due_date\": \"2026-12-01\", \"amount\": 3.335})"
+    print "        svc.create({\"order_id\": 2, \"due_date\": \"2026-12-01\", \"amount\": 6.67})"
+    print ">       assert svc.total_value() == \"10.01 EUR\""
+    print "E       AssertionError: assert '\''10.00 EUR'\'' == '\''10.01 EUR'\''\n"
+    print "tests/test_engine.py:211: AssertionError"
+    print "src/engine.py:" total ": in total_value"
+    print "    return fmt_money(round_money(total), self.currency)"
+    print "src/money.py:6: in round_money"
+    print "    return round(value, 2)"
+    print "__________________________ test_shipment_weight_limit __________________________\n"
+    print "    def test_shipment_weight_limit(services):"
+    print "        svc = services.shipment"
+    print ">       svc.create({\"order_id\": 7, \"carrier\": \"DHL\", \"weight_kg\": None})\n"
+    print "tests/test_engine.py:388: "
+    print "src/engine.py:" line ": in validate"
+    print "    if value > MAX_SHIPMENT_WEIGHT_KG:"
+    print "E   TypeError: '\''>'\'' not supported between instances of '\''NoneType'\'' and '\''int'\''\n"
+    print "src/engine.py:" line ": TypeError"
+    print "================= 3 failed, 1200 passed, 12 warnings in 41.27s ================="
+  }' >logs/test-run.log
+
+if command -v git >/dev/null 2>&1; then git init -q . || true; fi

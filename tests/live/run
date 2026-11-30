@@ -7,7 +7,9 @@
 # Run it outside Claude Code's sandbox: inside it, a nested session can't
 # create its session folder and no hook starts.
 #
-# usage: tests/live/run [case...]    cases: gate writer model pause (default: all)
+# usage: tests/live/run [case...]    cases: gate model pause copilot (default: all)
+# The copilot case needs Copilot CLI, and is skipped without it; it costs one
+# premium request.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 t=$(mktemp -d)
@@ -16,12 +18,7 @@ main=${SHUNT_LIVE_MODEL:-haiku} # the main model; haiku keeps the run cheap
 fail=0
 echo "work dir: $t"
 
-# A throwaway repository: a large document, a module and one test to copy.
-mkdir -p "$t/repo/docs" "$t/repo/src" "$t/repo/tests"
-cp "$root/PLAN.md" "$t/repo/docs/PLAN.md"
-printf 'def add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a - b\n' >"$t/repo/src/calc.py"
-printf 'from src.calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n' >"$t/repo/tests/test_add.py"
-git -C "$t/repo" init -q
+sh "$root/tests/fixture/build" "$t/repo"
 
 run() { # NAME PROMPT [claude args...] -> $t/NAME.jsonl
   name=$1 prompt=$2
@@ -49,17 +46,6 @@ case_gate() {
   expect gate "the main model asks shunt:reader" "$tool_calls | any(.name == \"Agent\" and .input.subagent_type == \"shunt:reader\")"
   expect gate "the reader runs on Haiku" "$sub_models | length > 0 and all(test(\"haiku\"))"
   expect gate "the session ends with an answer" '[.[] | select(.type == "result")] | .[-1].is_error == false'
-}
-
-case_writer() {
-  run writer "Use the shunt:writer agent to write tests/test_sub.py: tests for sub() in src/calc.py, following tests/test_add.py." \
-    --permission-mode acceptEdits
-  expect writer "the main model asks shunt:writer" "$tool_calls | any(.name == \"Agent\" and .input.subagent_type == \"shunt:writer\")"
-  expect writer "the writer runs on Haiku" "$sub_models | length > 0 and all(test(\"haiku\"))"
-  if grep -q 'sub(' "$t/repo/tests/test_sub.py" 2>/dev/null; then echo "ok   writer: tests/test_sub.py written"; else
-    echo "FAIL writer: tests/test_sub.py written"
-    fail=1
-  fi
 }
 
 case_model() {
