@@ -46,7 +46,7 @@ shunt_gate() {
     grep -Iq . "$f" 2>/dev/null || continue # binary or empty: a byte count says nothing about tokens
     bytes=$((bytes + $(wc -c <"$f")))
   done
-  tokens=$((bytes * 2 / 5)) # about 2.5 characters per token, measured on real tool output (PLAN.md §2.2)
+  tokens=$((bytes * 2 / 5)) # about 2.5 characters per token
   [ "$tokens" -ge "$min" ] || return 0
   printf 'shunt: that is about %sk tokens. For a bulk summary or factual extraction, ask %s a bounded question. For debugging, edits or small lookups, %s.' \
     "$((tokens / 1000))" "$reader" "$how"

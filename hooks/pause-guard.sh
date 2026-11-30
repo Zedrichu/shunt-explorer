@@ -47,7 +47,7 @@ mark="$dir/pause-guard-$(printf '%s' "$session" | tr -cd 'A-Za-z0-9-')"
 mkdir -p "$dir" 2>/dev/null
 printf '%s' "$stamp" >"$mark" 2>/dev/null || exit 0 # can't remember it: don't stop the user twice
 
-# Cache-write price per million tokens, 1-hour and 5-minute (PLAN.md §2.2).
+# Cache-write price per million tokens, 1-hour and 5-minute;
 # shortcut: one price per model family, the current model's; update when prices change.
 case $model in
 *fable*) p1=16 p5=10 ;;

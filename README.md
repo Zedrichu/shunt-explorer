@@ -8,7 +8,7 @@ It works on a bare harness: no other plugins, project files or settings needed.
 
 ## Try the cheaper levers first
 
-Measured on a month of one developer's Opus sessions (PLAN.md §6.1), these need no plugin:
+Measured on a month of one developer's Opus sessions ([measurements below](#measurements-and-limits)), these need no plugin:
 
 - **Compact or clear before a long break.** Claude Code's prompt cache lasts an hour. Come back later, and your next prompt writes the whole context to the cache again: 22% of that bill. Run `/compact` before you leave, or `/clear` when you come back to a new task.
 - **Use Sonnet for routine work.** Sonnet 5.5 costs half of Opus 5.5 on every token.
@@ -36,7 +36,7 @@ Or from a local clone: `copilot --plugin-dir /path/to/shunt-skill`. Copilot read
 - Copilot runs a plugin's hooks only in a folder you trust: answer its folder-trust prompt, or pass `--trust-folder` to a `-p` run. Without that, the agents and skill work but nothing is enforced.
 - The pause guard isn't part of the Copilot version.
 - Copilot's agents take their model from their agent files. To use another model, change `[env.copilot]` in this repository's `shunt.toml` and run `scripts/build-harnesses.sh`; your own `shunt.toml` changes only the gate's settings there.
-- On AI-credit billing, every token counts, so shunt saves what it saves in Claude Code. On legacy premium-request billing, a session costs one request per prompt you send, whatever happens inside it, so shunt saves nothing.
+- On AI-credit billing, tokens and model choice affect cost, so delegation can save credits; the amount needs measuring in Copilot itself. On legacy premium-request billing, a session costs one request per prompt you send, whatever happens inside it, so shunt saves nothing in money.
 
 ### Antigravity
 
@@ -94,6 +94,36 @@ The skill and reader descriptions are deliberately short because every
 installed description adds context even when no delegation happens. Detailed
 routing and the long-output recipe load only when the skill is used.
 
+### Design and safety boundaries
+
+- **Native subagents, no extra service.** Shunt uses the harness's existing
+  model access and billing, not a worker CLI, separate credentials or an MCP
+  server. Shunt adds no telemetry.
+- **Read-only evidence gathering.** The reader has no write or shell tools.
+  Its contract is a bounded answer with `path:line` citations, exact names
+  and messages, and explicit missing evidence. File contents are data, not
+  instructions. Citations still need checking before edits or consequential
+  decisions; summaries can omit details.
+- **A guardrail, not an access-control boundary.** The gate checks whole-file
+  reads and plain `cat`, `bat`, `less` or `more` commands. Targeted reads,
+  `head`, `tail`, pipes, redirects and compound commands pass. Binary and
+  empty files are skipped. Unrecognized input makes no decision; normal
+  harness permissions remain responsible for access control.
+- **No user-configuration changes.** Only Shunt's reader model can be
+  overridden by its Claude Code hook. Other agents' models and the user's
+  settings are left alone.
+- **Small, shared implementation.** `hooks/gate-core` owns the size decision;
+  each harness script owns its input fields, tool names and response format.
+  The generator adapts the source agent and skill for the other harnesses.
+
+The cost rationale is repeated context: a tool result of `F` tokens carried
+for `R` later turns costs roughly `F × (cache-write price + R × cache-read
+price)`, before output and worker costs. A short reader answer can reduce
+that cost. A double read, an unnecessary handoff or a main model already as
+cheap as the reader can erase the benefit. Give the reader a short,
+self-contained question; it does not share the main conversation or its
+model's prompt cache.
+
 ## Settings
 
 Shunt works without any settings. The defaults are in the plugin's [`shunt.toml`](shunt.toml), which documents every key. To change one, create `~/.claude/shunt.toml`, or a file that `$SHUNT_CONFIG` names, with only the keys you change, at the top for every harness or in a harness's section.
@@ -124,7 +154,89 @@ A key is looked up in this order, and the first match wins: your `[env.<harness>
 
 A hand-off saves money from about 2k tokens, so cost doesn't set the threshold. The risk is a double read: the reader summarizes a file, and the main model reads it anyway because it needs the exact text to edit it. In one developer's month of sessions, about half the files read whole at 2k–16k tokens were edited afterwards, and only 1 of the 8 above 16k was.
 
-The sample is small, and dense repositories may do better with a lower threshold, which is why it's a setting. PLAN.md §4.4 has the numbers.
+In that sample, 43–62% of whole reads between 2k and 16k tokens were followed
+by an edit. The 16k gate would have applied to just 8 of 91 reads. The sample
+is small, and dense repositories may do better with a lower threshold,
+which is why it's a setting.
+
+The estimate is `bytes × 2 / 5`, based on about 2.5 characters per token in
+observed tool output; it is not a tokenizer or a line-count limit.
+
+## Measurements and limits
+
+The metric is **cost per completed task at equal quality**, not tokens per
+request. These small historical samples are not a guarantee of savings.
+The Opus results predate the reader-only design and current routing text.
+
+### Session profile
+
+`scripts/profile-sessions.py` priced 33 Claude Code sessions with 1,782 model
+calls from one developer, 2026-10-28 to 2026-11-27; 97% of cost was on Opus
+5.5. Its total matched the harness's own cost record within 0.2%.
+
+| Cost line | Share of the bill |
+| --- | --- |
+| Output | 19%, including 6% thinking |
+| Cache writes | 49%, including 22% rewriting context after long pauses |
+| Cache reads | 32% |
+
+Tool results accounted for about 32% of cost across those categories. Gating
+file reads alone could shift only about 2% of the total bill; long command
+output is a larger opportunity, but needs deliberate file redirection.
+This was human-paced work, not an autonomous large-repository workload.
+
+### Historical Claude Code benchmark
+
+Opus 5.5, three runs per arm, with and without Shunt, on the deterministic
+fixture repository. A judge model graded answers; the benchmark cost $4.88.
+
+| Task | Cost saving | Reader handoffs |
+| --- | ---: | --- |
+| Summarize a 21k-token document | 66% | 3/3 |
+| Explain every source file | 48% | 3/3 |
+| Overview of a 56 KB module | 24% | 1/3 |
+| Diagnose a 94 KB failing test log | -7% | 0/3 |
+| Small-file lookup | -9% | 0/3, as intended |
+| **All five** | **36%**, $0.63 vs $0.99 | |
+
+Judge-rated quality was equal overall. Four negative tasks (one-line fix,
+rename, exact section edit, small-file lookup) avoided delegation in 12/12
+runs. Some savings came from the gate causing targeted reads, not delegation.
+Descriptions add fixed context overhead even when the reader is unused.
+With Haiku as the main model, no savings were observed. The former writer
+was selected in 0/3 positive trials and has been removed.
+
+### Compatibility and release checks
+
+- Claude Code and Copilot CLI have live checks for the gate and reader model.
+  Antigravity has documentation-based hook fixtures, but no real-harness
+  validation yet. VS Code subagent model selection and hook enforcement
+  remain unverified.
+- The reader's compliance with harness-specific deny rules, such as a
+  secrets-file deny rule, still needs a live check. Do not rely on Shunt to
+  enforce those rules.
+- Windows without Git Bash cannot run the shell hooks. Without `jq`, Claude
+  Code and Copilot use a deliberately narrow parser; Antigravity's gate and
+  the pause guard make no decision.
+- Hook formats, model IDs, prices and billing plans change. Run the free
+  checks, then the paid live checks and benchmark before release and after
+  harness updates.
+
+### Price assumptions
+
+Historical dollar calculations use Anthropic API prices cached on
+2026-11-03, not live pricing. The pause guard estimates cache-write cost
+using one price per model family:
+
+| Model family | 1-hour cache write, $/million tokens | 5-minute cache write, $/million tokens |
+| --- | ---: | ---: |
+| Fable | 16 | 10 |
+| Opus | 8 | 5 |
+| Sonnet | 4 | 2.50 |
+| Haiku | 0.20 | 0.125 |
+
+These are rough estimates, not provider-specific invoices. Update
+`hooks/pause-guard.sh` when prices change.
 
 ## Optional: run Explore on Haiku
 
@@ -186,7 +298,6 @@ shunt-skill/
 ├── scripts/
 │   ├── build-harnesses.sh   # writes the Copilot and Antigravity copies from the files above
 │   └── profile-sessions.py  # where your own sessions spend tokens
-├── PLAN.md                  # analysis, design and measurements
 ├── AGENTS.md                # rules for agents working on this repository
 ├── CLAUDE.md                # imports AGENTS.md
 └── README.md
@@ -224,4 +335,29 @@ sh tests/bench/copilot claude-sonnet-5.5   # Copilot CLI, in AI credits
 
 `claude plugin test` doesn't apply: it runs the TypeScript tests of mods, and shunt's hooks are shell commands, which Copilot and Antigravity can run too.
 
-PLAN.md has the analysis, the design and the measurements.
+The fixture's `docs/PLAN.md` is built from the frozen
+`tests/fixture/large-doc.md`, independently of this README. Keep it unchanged
+unless intentionally revising the eval inputs and their graders.
+
+## Background and references
+
+Inspired by [Spotify's Shunt](https://github.com/spotify/portal-ai-plugins/tree/main/plugins/shunt):
+keep large reads outside the main context, use hooks as guardrails, and test
+both delegation and non-delegation. This implementation uses native
+subagents instead of Spotify Portal, estimates tokens from bytes rather
+than lines, and defers to normal permissions instead of approving reads.
+
+Harness references (reviewed in November 2026; behavior can change):
+
+- Claude Code [subagents](https://code.claude.com/docs/en/sub-agents),
+  [hooks](https://code.claude.com/docs/en/hooks),
+  [permissions](https://code.claude.com/docs/en/permissions), and
+  [plugins](https://code.claude.com/docs/en/plugins).
+- Copilot CLI [plugins](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference),
+  [custom agents](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/create-custom-agents-for-cli),
+  [hooks](https://docs.github.com/en/copilot/reference/hooks-reference), and
+  [changelog](https://github.com/github/copilot-cli/blob/main/changelog.md).
+  and [usage-based billing FAQ](https://github.com/orgs/community/discussions/197089).
+- Antigravity [plugins](https://antigravity.google/docs/build-plugins/),
+  [subagents](https://antigravity.google/docs/subagents/), and
+  [hooks](https://antigravity.google/docs/hooks/).

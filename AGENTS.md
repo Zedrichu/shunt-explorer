@@ -1,6 +1,6 @@
 # Shunt
 
-A multi-harness plugin that hands bulk reading to a cheaper model. PLAN.md holds the analysis, the design and the measurements; read the section you need, not the whole file.
+A multi-harness plugin that hands bulk reading to a cheaper model. README.md holds the design rationale, measurements and limitations; read the section you need.
 
 ## Layout
 
