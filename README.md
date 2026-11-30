@@ -128,6 +128,12 @@ model's prompt cache.
 
 Shunt works without any settings. The defaults are in the plugin's [`shunt.toml`](shunt.toml), which documents every key. To change one, create `~/.claude/shunt.toml`, or a file that `$SHUNT_CONFIG` names, with only the keys you change, at the top for every harness or in a harness's section.
 
+For ordinary delegation, invoke `shunt:reader` with the paths, question and
+answer shape; neither model needs to inspect Shunt's configuration or hook
+code first. The harness runs registered hooks automatically, and those
+scripts load the settings. A passing gate makes no decision: it neither
+delegates nor bypasses the harness's normal permission checks.
+
 ```toml
 # ~/.claude/shunt.toml
 read_min_tokens = 20000        # gate whole reads from 20k tokens instead of 16k
@@ -321,6 +327,7 @@ Keep the plugin read-only. Improve the reader's question-and-citation contract i
 ```sh
 sh tests/hooks/run          # hook tests, with and without jq; free
 sh tests/live/run           # the whole flow in real sessions; paid, outside the sandbox
+sh tests/live/run copilot copilot-direct # Copilot-only live checks; paid
 claude plugin validate .
 scripts/profile-sessions.py # where your own sessions spend tokens
 

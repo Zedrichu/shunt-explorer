@@ -24,6 +24,8 @@ Bulk evidence stays in the cheap reader's context (the `shunt:reader` agent); on
 
 ## How
 
+Invoke the reader directly; hooks load Shunt's configuration and the harness selects its model. Do not read Shunt's settings or implementation.
+
 Give the agent `shunt:reader` the paths, one self-contained question and the required answer shape. It does not see this conversation. For example, "Summarize docs/design.md in five bullets, citing path:line for each."
 
 Use the cited answer without rereading the same scope. If it is incomplete, ask a focused follow-up or inspect only the missing lines. Before editing code it identified, read the cited lines yourself.

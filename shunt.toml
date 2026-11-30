@@ -9,7 +9,7 @@
 
 # The read gate stops a whole read of a text file over this many tokens and
 # points the main model to shunt:reader. It is about 2.5 characters a token,
-# so 16000 is about 40 KB, or 1,000 lines of code. See README.md, "Why 16k tokens".
+# so 16000 is about 40 KB, or 1,000 lines of code.
 read_min_tokens = 16000
 gate = true
 

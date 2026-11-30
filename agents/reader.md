@@ -10,6 +10,8 @@ maxTurns: 15
 
 Answer one question about the files, directory, log or diff named in the request. You do not see the caller's conversation. If the paths or question are missing, ask for them instead of guessing.
 
+Read the requested evidence, not Shunt's settings or implementation; the harness and hooks handle configuration.
+
 How to work:
 
 - Use Grep and Glob to find the parts that matter, then Read them. For a long file, read it in parts with offset and limit.

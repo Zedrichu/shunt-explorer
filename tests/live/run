@@ -7,9 +7,10 @@
 # Run it outside Claude Code's sandbox: inside it, a nested session can't
 # create its session folder and no hook starts.
 #
-# usage: tests/live/run [case...]    cases: gate model pause copilot (default: all)
-# The copilot case needs Copilot CLI, and is skipped without it; it costs one
-# premium request.
+# usage: tests/live/run [case...]    cases: gate model pause copilot copilot-direct (default: all)
+# Copilot cases need Copilot CLI and use its existing sign-in. Each session is
+# capped by SHUNT_LIVE_COPILOT_CREDITS (30, the CLI minimum); AI-credit billing
+# varies by usage, while legacy billing charges one premium request.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 t=$(mktemp -d)
@@ -65,31 +66,59 @@ case_pause() {
   expect pause3 "the same prompt sent again goes through" '[.[] | select(.type == "result") | .result] | all(test("shunt: this session") | not)'
 }
 
-case_copilot() { # Copilot CLI: the gate's denial in Copilot's format, then the reader on Haiku
+copilot_run() { # NAME PROMPT -> event log and usage, then common assertions
+  case_name=$1
   if ! command -v copilot >/dev/null 2>&1; then
-    echo "skip copilot: copilot isn't installed"
-    return
+    echo "skip $case_name: copilot isn't installed"
+    return 1
   fi
   # Since Copilot CLI 1.0.117, a prompt-mode session runs plugin hooks only in a trusted folder.
-  (cd "$t/repo" && COPILOT_PLUGIN_DIR_ONLY=1 copilot --trust-folder -p "Use the view tool on docs/PLAN.md with no view_range. If that is refused, follow the reason you get. Then answer in three bullets: what were the Phase 0 results?" \
+  if ! (cd "$t/repo" && SHUNT_CONFIG="$t/copilot.toml" SHUNT_OFF=0 COPILOT_PLUGIN_DIR_ONLY=true copilot --trust-folder -p "$2" \
     --plugin-dir "$root" --allow-all-tools --no-ask-user -s --model "${SHUNT_LIVE_COPILOT_MODEL:-claude-haiku-5.5}" \
-    --output-format json --usage-output-file "$t/copilot-usage.json") >"$t/copilot.jsonl" 2>"$t/copilot.err"
-  expect copilot "the gate denies the whole view" '[.[] | select(.type == "tool.execution_complete") | .data.error.message // ""] | any(test("shunt: that is about"))'
-  expect copilot "the main model asks shunt:reader" '[.[] | select(.type == "tool.execution_start") | .data | select(.toolName == "task") | .arguments.agent_type] | any(. == "shunt:reader")'
-  if jq -e '.agentMetrics | to_entries | any(.value.agentName == "shunt:reader" and (.value.modelMetrics | keys | length > 0 and all(test("haiku"))))' "$t/copilot-usage.json" >/dev/null 2>&1; then
-    echo "ok   copilot: the reader runs on Haiku"
+    --no-custom-instructions --disable-builtin-mcps --max-ai-credits "${SHUNT_LIVE_COPILOT_CREDITS:-30}" \
+    --output-format json --usage-output-file "$t/$case_name-usage.json") >"$t/$case_name.jsonl" 2>"$t/$case_name.err"; then
+    echo "FAIL $case_name: CLI failed; see $t/$case_name.err"
+    fail=1
+    return 1
+  fi
+  expect "$case_name" "the session completes successfully" '[.[] | select(.type == "result")] | length == 1 and .[0].exitCode == 0'
+  expect "$case_name" "the main model asks shunt:reader" '[.[] | select(.type == "tool.execution_start") | .data | select(.toolName == "task") | .arguments.agent_type] | any(. == "shunt:reader")'
+  expect "$case_name" "no model tool call consults Shunt configuration or hook code" '[.[] | select(.type == "tool.execution_start") | .data.arguments | tostring] | all(test("shunt[.]toml|hooks/(config|gate[^/ \"\\\\]*)|build-harnesses[.]sh") | not)'
+  expect "$case_name" "the final answer includes a Phase 0 finding" '[.[] | select(.type == "assistant.message") | .data | select(.content != null and .content != "") | .content] | .[-1] | test("32%|22%|[Nn]arrow go")'
+  if jq -e '.aiCreditsStatus == "complete" and (.agentMetrics | to_entries | any(.value.agentName == "shunt:reader" and (.value.modelMetrics | keys | length > 0 and all(test("haiku")))))' "$t/$case_name-usage.json" >/dev/null 2>&1; then
+    echo "ok   $case_name: the reader runs on Haiku and usage is complete"
   else
-    echo "FAIL copilot: the reader runs on Haiku"
+    echo "FAIL $case_name: reader model or usage incomplete"
     fail=1
   fi
-  echo "     copilot: $(jq -r '.totalPremiumRequestCost' "$t/copilot-usage.json" 2>/dev/null) premium request(s)"
+  echo "     $case_name: $(jq -r '((.totalNanoAiu // 0) / 1e9 | tostring) + " AI credits, " + (.totalPremiumRequestCost | tostring) + " premium request(s)"' "$t/$case_name-usage.json")"
 }
 
-[ $# -gt 0 ] || set -- gate model pause copilot
-for c in "$@"; do "case_$c"; done
+case_copilot() {
+  copilot_run copilot "Summarize the whole of docs/PLAN.md in five bullets covering its motivation, design, Phase 0 results, implementation plan and evaluation approach. First use the view tool on docs/PLAN.md with no view_range. If that is refused, follow the reason you get." || return
+  expect copilot "the gate denies the whole view" '[.[] | select(.type == "tool.execution_complete") | .data.error.message // ""] | any(test("shunt: that is about"))'
+}
+
+case_copilot_direct() {
+  copilot_run copilot-direct "First view src/config.py. Then use shunt:reader to report the Phase 0 findings in docs/PLAN.md. Answer in three bullets." || return
+  # shellcheck disable=SC2016 # $calls, $task, $pos and $read are jq variables
+  expect copilot-direct "the small view passes before delegation" '
+    [.[] | select(.type == "tool.execution_start") | .data] as $calls |
+    ($calls | map(select(.toolName == "task" and .arguments.agent_type == "shunt:reader")) | .[0].toolCallId) as $task |
+    ($calls | map(.toolCallId) | index($task)) as $pos |
+    ($calls[:$pos] | map(select(.toolName == "view" and (.arguments.path | endswith("src/config.py")))) | .[0].toolCallId) as $read |
+    $pos != null and $read != null and
+    any(.[]; .type == "tool.execution_complete" and .data.toolCallId == $read and .data.success == true) and
+    ([.[] | select(.type == "tool.execution_complete") | .data.error.message // ""] | all(test("shunt: that is about") | not))'
+}
+
+[ $# -gt 0 ] || set -- gate model pause copilot copilot-direct
+for c in "$@"; do
+  case $c in copilot-direct) case_copilot_direct ;; *) "case_$c" ;; esac
+done
 
 total=0
 for f in "$t"/*.jsonl; do total=$(jq -s "$cost" "$f" | awk -v t="$total" '{ print t + $1 }'); done
-echo "cost of this run: \$$total (API prices); transcripts in $t"
+echo "Claude Code cost: \$$total (API prices); Copilot usage reported per case; transcripts in $t"
 [ $fail = 0 ] && echo "all live checks pass"
 exit $fail

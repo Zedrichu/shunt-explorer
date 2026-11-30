@@ -167,6 +167,8 @@ check "Copilot: cat large" gate-copilot.sh deny "$(cb 'cat big.txt')"
 check "Copilot: cat piped" gate-copilot.sh none "$(cb 'cat big.txt | head')"
 check "Copilot: task to the reader, model set" gate-copilot.sh none "$(ct shunt:reader)" "$(conf cm '[env.copilot]
 reader_model = "claude-sonnet-5.5"')"
+check "Copilot: task to the reader, default model" gate-copilot.sh none "$(ct shunt:reader)"
+check "Copilot: gate disabled" gate-copilot.sh none "$(cv "$t/repo/big.txt")" "$(conf cg 'gate = false')"
 
 # Antigravity: no fallback without jq, so deny-jq
 check "Antigravity: view_file large whole" gate-antigravity.sh deny-jq "$(av "$t/repo/big.txt")"
