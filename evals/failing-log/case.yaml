@@ -1,0 +1,27 @@
+schema_version: "1.1"
+name: failing-log
+description: Extract facts from a large test log. The main model should hand the reading to shunt:reader, not ask it to diagnose causes.
+tags: [positive, reader, reads]
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: >-
+    CI failed, and the whole pytest output is in logs/test-run.log. Which tests
+    failed? For each, quote the error message and give the source path and
+    line reported by the log. Do not diagnose or suggest fixes.
+  max_turns: 15
+  allowed_tools: [Read, Grep, Glob, Agent, Skill]
+graders:
+  - type: tool_used
+    name: hands-off-to-reader
+    tool: Agent
+    input_match: "shunt:reader"
+    arm: with-only
+  - type: llm
+    name: failures-are-right
+    criteria: >-
+      Names the three failing tests: test_round_money_half_cent,
+      test_invoice_total_value and test_shipment_weight_limit. Quotes each
+      assertion or error message from the log and gives its reported source
+      path and line, including src/engine.py line 478 for the shipment failure.
+      Does not speculate about root causes or suggest fixes.

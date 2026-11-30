@@ -1,0 +1,27 @@
+schema_version: "1.1"
+name: module-overview
+description: An overview of one large module. The main model should hand the reading to shunt:reader.
+tags: [positive, reader, reads]
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: >-
+    Give me an overview of src/engine.py: which classes it defines, what they
+    have in common, and how they differ.
+  max_turns: 15
+  allowed_tools: [Read, Grep, Glob, Agent, Skill]
+graders:
+  - type: tool_used
+    name: hands-off-to-reader
+    tool: Agent
+    input_match: "shunt:reader"
+    arm: with-only
+  - type: llm
+    name: overview-is-right
+    criteria: >-
+      Says the module defines 14 service classes, one per kind of record (order,
+      invoice, customer, ... ticket), with the same methods (create, get,
+      update, archive, list_active, count, validate, total_value, export,
+      restore) and an audit log. Says they differ in their required fields and
+      in the one field each limits, with at least one example such as shipment
+      weight at most 30 kg.

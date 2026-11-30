@@ -1,7 +1,6 @@
 ---
 name: reader
-description: Answers bounded bulk-reading questions on a cheap model with citations. Not for small lookups, debugging, edit preparation, code generation or high-stakes decisions. Give it the paths and a specific question;
-and use it for large files that won't be modified in next steps, full directory, logs, diffs or saved command outputs.
+description: Answers bounded bulk-reading questions on a cheap model with citations. Not for small lookups, debugging, edit preparation, code generation or high-stakes decisions. Give it the paths and a specific question; and use it for large files that won't be modified in next steps, full directory, logs, diffs or saved command outputs.
 tools: Read, Grep, Glob
 model: haiku
 effort: low

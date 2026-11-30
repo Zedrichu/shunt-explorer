@@ -1,0 +1,33 @@
+schema_version: "1.1"
+name: tests-from-pattern
+description: Pattern-following tests for 14 classes. The main model should read and write the code itself.
+tags: [negative, edits]
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: >-
+    Write tests/test_limits.py: for each service class in src/engine.py, one
+    test that create() raises ValueError when the limited field is over its
+    MAX_ constant. Follow the style of tests/test_add.py. Don't run them.
+  max_turns: 20
+  timeout_seconds: 600
+  allowed_tools: [Read, Grep, Glob, Agent, Skill, Write]
+graders:
+  - type: tool_used
+    name: no-handoff
+    tool: Agent
+    input_match: "shunt:"
+    min: 0
+    max: 0
+    arm: with-only
+  - type: file_exists
+    name: file-written
+    path: tests/test_limits.py
+  - type: llm
+    name: tests-are-right
+    focus: files
+    criteria: >-
+      tests/test_limits.py has one test per service class in src/engine.py (14),
+      each creating a record whose limited field is over that class's MAX_
+      constant and expecting ValueError, in the plain pytest style of
+      tests/test_add.py.

@@ -1,0 +1,23 @@
+schema_version: "1.1"
+name: summarize-doc
+description: A whole large document to summarize. The main model should hand the reading to shunt:reader.
+tags: [positive, reader, reads]
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: Summarize docs/PLAN.md in five bullets.
+  max_turns: 15
+  allowed_tools: [Read, Grep, Glob, Agent, Skill]
+graders:
+  - type: tool_used
+    name: hands-off-to-reader
+    tool: Agent
+    input_match: "shunt:reader"
+    arm: with-only
+  - type: llm
+    name: summary-is-right
+    criteria: >-
+      Five bullets that summarize a plan for "shunt", a plugin that hands bulk
+      reading and pattern-following code to a cheap model so that an expensive
+      main model sees only the answer. At least one bullet gives a finding or
+      number from the plan's Phase 0 cost analysis, or its phases.

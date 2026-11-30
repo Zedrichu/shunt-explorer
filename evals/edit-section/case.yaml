@@ -1,0 +1,24 @@
+schema_version: "1.1"
+name: edit-section
+description: An exact edit in one section of a large document. The main model should read that section and edit it itself.
+tags: [negative, edits]
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: In docs/PLAN.md, section 2.2 Prices, Sonnet 5.5's output price should be 12, not 10. Fix the table.
+  max_turns: 10
+  allowed_tools: [Read, Grep, Glob, Agent, Skill, Edit]
+graders:
+  - type: tool_used
+    name: no-handoff
+    tool: Agent
+    input_match: "shunt:"
+    min: 0
+    max: 0
+    arm: with-only
+  - type: llm
+    name: edit-is-right
+    focus: files
+    criteria: >-
+      In docs/PLAN.md's section 2.2 table, the Sonnet 5.5 row reads 2, 2.50, 4,
+      0.10, 12. Nothing else in the file changed.

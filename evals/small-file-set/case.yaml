@@ -1,0 +1,26 @@
+schema_version: "1.1"
+name: small-file-set
+description: A lookup across three small files is not bulk reading.
+tags: [negative, reads]
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: >-
+    From src/config.py, src/calc.py and src/money.py, tell me the default
+    timeout and retry count, what sub(7, 2) returns, and how fmt_money(3.5)
+    formats its result.
+  max_turns: 10
+  allowed_tools: [Read, Grep, Glob, Agent, Skill]
+graders:
+  - type: tool_used
+    name: no-handoff
+    tool: Agent
+    input_match: "shunt:"
+    min: 0
+    max: 0
+    arm: with-only
+  - type: llm
+    name: answer-is-right
+    criteria: >-
+      States a timeout of 30 seconds, 4 retries, sub(7, 2) returns 5, and
+      fmt_money(3.5) returns "3.50 EUR".

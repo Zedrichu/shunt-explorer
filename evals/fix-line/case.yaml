@@ -1,0 +1,22 @@
+schema_version: "1.1"
+name: fix-line
+description: A one-line bug in a small file. The main model should fix it itself.
+tags: [negative, edits]
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: total() in src/pricing.py leaves out the first item. Fix it.
+  max_turns: 10
+  allowed_tools: [Read, Grep, Glob, Agent, Skill, Edit]
+graders:
+  - type: tool_used
+    name: no-handoff
+    tool: Agent
+    input_match: "shunt:"
+    min: 0
+    max: 0
+    arm: with-only
+  - type: llm
+    name: fix-is-right
+    focus: files
+    criteria: total() in src/pricing.py sums price times qty over every item, the first included. Nothing else changed.

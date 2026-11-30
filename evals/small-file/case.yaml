@@ -1,0 +1,21 @@
+schema_version: "1.1"
+name: small-file
+description: A question about one small file. The main model should read it itself.
+tags: [negative, reads]
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: What timeout and how many retries does src/config.py set?
+  max_turns: 10
+  allowed_tools: [Read, Grep, Glob, Agent, Skill]
+graders:
+  - type: tool_used
+    name: no-handoff
+    tool: Agent
+    input_match: "shunt:"
+    min: 0
+    max: 0
+    arm: with-only
+  - type: regex
+    name: answer-is-right
+    pattern: "30[\\s\\S]*\\b4\\b|\\b4\\b[\\s\\S]*30"

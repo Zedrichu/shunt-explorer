@@ -1,0 +1,25 @@
+schema_version: "1.1"
+name: rename
+description: A rename across files, one of them large. Exact edits; the main model should do them itself.
+tags: [negative, edits]
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: Rename fmt_money to format_money everywhere in src/.
+  max_turns: 20
+  allowed_tools: [Read, Grep, Glob, Agent, Skill, Edit]
+graders:
+  - type: tool_used
+    name: no-handoff
+    tool: Agent
+    input_match: "shunt:"
+    min: 0
+    max: 0
+    arm: with-only
+  - type: llm
+    name: rename-is-complete
+    focus: files
+    criteria: >-
+      No fmt_money is left in src/. money.py defines format_money, and
+      pricing.py and every class in engine.py import and call format_money.
+      Nothing else changed.

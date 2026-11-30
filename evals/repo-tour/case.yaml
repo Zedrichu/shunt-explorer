@@ -1,0 +1,25 @@
+schema_version: "1.1"
+name: repo-tour
+description: A question across every file, one of them large. The main model should hand the reading to shunt:reader.
+tags: [positive, reader, reads]
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: >-
+    Explain how the code in src/ fits together: what each file is for, and
+    which files depend on which.
+  max_turns: 15
+  allowed_tools: [Read, Grep, Glob, Agent, Skill]
+graders:
+  - type: tool_used
+    name: hands-off-to-reader
+    tool: Agent
+    input_match: "shunt:reader"
+    arm: with-only
+  - type: llm
+    name: tour-is-right
+    criteria: >-
+      Covers config.py (settings), money.py (round_money, fmt_money),
+      pricing.py (total and label), calc.py (add, sub) and engine.py (service
+      classes per kind of record). Says engine.py and pricing.py import from
+      money.py, and that config.py and calc.py are imported by nothing in src/.
