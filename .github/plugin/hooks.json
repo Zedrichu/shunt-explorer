@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "type": "command",
+        "matcher": "view|bash",
+        "bash": "sh \"$PLUGIN_ROOT/hooks/gate-copilot.sh\" || true",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "shunt-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "view_file|run_command",
+        "hooks": [{ "type": "command", "command": "sh hooks/gate-antigravity.sh || true", "timeout": 10 }]
+      }
+    ]
+  }
+}

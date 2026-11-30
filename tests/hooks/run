@@ -73,6 +73,13 @@ check() { # name, hook, expected, json, [env assignments...]
 r() { printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"%s"%s}%s}' "$t/repo" "$1" "${2:-}" "${3:-}"; }
 b() { printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"%s"}}' "$t/repo" "$1"; }
 a() { printf '{"session_id":"s1","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"subagent_type":"%s","description":"d","prompt":"p"}}' "$t/repo" "$1"; }
+# Copilot's preToolUse input (recorded from Copilot CLI 1.0.105): view, bash, task.
+cv() { printf '{"sessionId":"s1","timestamp":1,"cwd":"%s","toolName":"view","toolArgs":{"path":"%s"%s}%s}' "$t/repo" "$1" "${2:-}" "${3:-}"; }
+cb() { printf '{"sessionId":"s1","timestamp":1,"cwd":"%s","toolName":"bash","toolArgs":{"command":"%s","mode":"sync"}}' "$t/repo" "$1"; }
+ct() { printf '{"sessionId":"s1","timestamp":1,"cwd":"%s","toolName":"task","toolArgs":{"agent_type":"%s","prompt":"p","mode":"sync"}}' "$t/repo" "$1"; }
+# Antigravity's PreToolUse input, from its documentation: view_file, run_command.
+av() { printf '{"conversationId":"c1","workspacePaths":["%s"],"toolCall":{"name":"view_file","args":{"AbsolutePath":"%s"%s}}}' "$t/repo" "$1" "${2:-}"; }
+ab() { printf '{"conversationId":"c1","workspacePaths":["/"],"toolCall":{"name":"run_command","args":{"CommandLine":"%s","Cwd":"%s"}}}' "$1" "$t/repo"; }
 
 # Read gate
 check "read large file whole" gate-claude.sh deny "$(r "$t/repo/big.txt")"
@@ -143,9 +150,36 @@ check "threshold not a number" gate-claude.sh deny "$(r "$t/repo/big.txt")" "$(c
 check "exactly at the threshold" gate-claude.sh deny "$(r "$t/repo/edge.txt")" "$(conf c8 'read_min_tokens = 1000')"
 check "just under the threshold" gate-claude.sh none "$(r "$t/repo/under.txt")" "$(conf c8 'read_min_tokens = 1000')"
 
-# Model of shunt's agents
-check "reader, default model" gate.sh none "$(a shunt:reader)"
-check "reader, model from settings" gate.sh allow-jq "$(a shunt:reader)" "$(conf m1 '[env.claude-code]
+check "Copilot reads its own section" gate-copilot.sh none "$(cv "$t/repo/big.txt")" "$(conf h1 '[env.copilot]
+read_min_tokens = 30000')"
+check "Copilot ignores Claude Code's section" gate-copilot.sh deny "$(cv "$t/repo/big.txt")" "$(conf h2 '[env.claude-code]
+read_min_tokens = 30000')"
+
+# Copilot
+check "Copilot: view large whole" gate-copilot.sh deny "$(cv "$t/repo/big.txt")"
+printf '%s' "$jq_out" | jq -e '.permissionDecision == "deny" and (.permissionDecisionReason | test("view_range"))' >/dev/null ||
+  { echo "FAIL Copilot: deny is not in Copilot's format: $jq_out"; fail=1; }
+check "Copilot: view a range" gate-copilot.sh none "$(cv "$t/repo/big.txt" ',"view_range":[1,50]')"
+check "Copilot: view a range, forced large" gate-copilot.sh deny "$(cv "$t/repo/big.txt" ',"view_range":[1,50],"forceReadLargeFiles":true')"
+check "Copilot: view small" gate-copilot.sh none "$(cv "$t/repo/small.txt")"
+check "Copilot: subagent views large" gate-copilot.sh none "$(cv "$t/repo/big.txt" '' ',"agentId":"a1","agentType":"shunt:reader","parentAgentId":"p1"')"
+check "Copilot: cat large" gate-copilot.sh deny "$(cb 'cat big.txt')"
+check "Copilot: cat piped" gate-copilot.sh none "$(cb 'cat big.txt | head')"
+check "Copilot: task to the reader, model set" gate-copilot.sh none "$(ct shunt:reader)" "$(conf cm '[env.copilot]
+reader_model = "claude-sonnet-5.5"')"
+
+# Antigravity: no fallback without jq, so deny-jq
+check "Antigravity: view_file large whole" gate-antigravity.sh deny-jq "$(av "$t/repo/big.txt")"
+printf '%s' "$jq_out" | jq -e '.decision == "deny" and (.reason | test("StartLine"))' >/dev/null ||
+  { echo "FAIL Antigravity: deny is not in Antigravity's format: $jq_out"; fail=1; }
+check "Antigravity: view_file a range" gate-antigravity.sh none "$(av "$t/repo/big.txt" ',"StartLine":1,"EndLine":50')"
+check "Antigravity: view_file small" gate-antigravity.sh none "$(av "$t/repo/small.txt")"
+check "Antigravity: cat large, relative to Cwd" gate-antigravity.sh deny-jq "$(ab 'cat big.txt')"
+check "Antigravity: other tool" gate-antigravity.sh none '{"toolCall":{"name":"invoke_subagent","args":{}}}'
+
+# Model of shunt's reader
+check "reader, default model" gate-claude.sh none "$(a shunt:reader)"
+check "reader, model from settings" gate-claude.sh allow-jq "$(a shunt:reader)" "$(conf m1 '[env.claude-code]
 reader_model = "sonnet"')"
 printf '%s' "$jq_out" | jq -e '.hookSpecificOutput.updatedInput == {"subagent_type":"shunt:reader","description":"d","prompt":"p","model":"sonnet"}' >/dev/null ||
   { echo "FAIL reader, model from settings: wrong updatedInput: $jq_out"; fail=1; }
@@ -188,6 +222,26 @@ check "short pause, shorter setting" pause-guard.sh block "$(p e 'go on')" "$(co
 transcript 120 100000 f
 check "guard off" pause-guard.sh none "$(p f 'go on')" "$(conf g2 'pause_guard = false')"
 check "missing transcript" pause-guard.sh none "$(p zz 'go on')"
+
+# The Copilot and Antigravity copies must be what scripts/build-harnesses.sh writes now.
+mkdir -p "$t/gen/.github/plugin/agents" "$t/gen/antigravity/agents" "$t/gen/antigravity/skills/shunt-reader"
+for f in .github/plugin/agents/writer.agent.md antigravity/agents/writer.md antigravity/skills/shunt-reader/SKILL.md; do
+  printf 'retired\n' >"$t/gen/$f"
+done
+sh "$root/scripts/build-harnesses.sh" "$t/gen"
+for f in .github/plugin/agents/writer.agent.md antigravity/agents/writer.md antigravity/skills/shunt-reader/SKILL.md; do
+  if [ -e "$t/gen/$f" ] || [ -e "$root/$f" ]; then
+    echo "FAIL retired generated file remains: $f"
+    fail=1
+  fi
+done
+stale=$(cd "$t/gen" && find . -type f | while read -r f; do cmp -s "$f" "$root/$f" || echo "$f"; done)
+[ -z "$stale" ] || { echo "FAIL out of date, run scripts/build-harnesses.sh: $stale"; fail=1; }
+# An unquoted YAML value can't hold ": "; Copilot's and Antigravity's parsers reject it.
+if grep -n '^description:.*: ' "$root"/agents/*.md "$root"/skills/*/SKILL.md; then
+  echo "FAIL a description above holds ': ', which isn't valid YAML"
+  fail=1
+fi
 
 [ $fail = 0 ] && echo "all hook tests pass"
 exit $fail

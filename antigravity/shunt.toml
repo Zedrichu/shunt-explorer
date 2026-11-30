@@ -8,7 +8,7 @@
 # your file, then this file's [env.<harness>] and top.
 
 # The read gate stops a whole read of a text file over this many tokens and
-# points the main model to shunt-reader:reader. It is about 2.5 characters a token,
+# points the main model to shunt:reader. It is about 2.5 characters a token,
 # so 16000 is about 40 KB, or 1,000 lines of code. Why 16000: PLAN.md §4.4.
 read_min_tokens = 16000
 gate = true

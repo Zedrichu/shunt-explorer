@@ -65,7 +65,27 @@ case_pause() {
   expect pause3 "the same prompt sent again goes through" '[.[] | select(.type == "result") | .result] | all(test("shunt: this session") | not)'
 }
 
-[ $# -gt 0 ] || set -- gate writer model pause
+case_copilot() { # Copilot CLI: the gate's denial in Copilot's format, then the reader on Haiku
+  if ! command -v copilot >/dev/null 2>&1; then
+    echo "skip copilot: copilot isn't installed"
+    return
+  fi
+  # Since Copilot CLI 1.0.117, a prompt-mode session runs plugin hooks only in a trusted folder.
+  (cd "$t/repo" && COPILOT_PLUGIN_DIR_ONLY=1 copilot --trust-folder -p "Use the view tool on docs/PLAN.md with no view_range. If that is refused, follow the reason you get. Then answer in three bullets: what were the Phase 0 results?" \
+    --plugin-dir "$root" --allow-all-tools --no-ask-user -s --model "${SHUNT_LIVE_COPILOT_MODEL:-claude-haiku-5.5}" \
+    --output-format json --usage-output-file "$t/copilot-usage.json") >"$t/copilot.jsonl" 2>"$t/copilot.err"
+  expect copilot "the gate denies the whole view" '[.[] | select(.type == "tool.execution_complete") | .data.error.message // ""] | any(test("shunt: that is about"))'
+  expect copilot "the main model asks shunt:reader" '[.[] | select(.type == "tool.execution_start") | .data | select(.toolName == "task") | .arguments.agent_type] | any(. == "shunt:reader")'
+  if jq -e '.agentMetrics | to_entries | any(.value.agentName == "shunt:reader" and (.value.modelMetrics | keys | length > 0 and all(test("haiku"))))' "$t/copilot-usage.json" >/dev/null 2>&1; then
+    echo "ok   copilot: the reader runs on Haiku"
+  else
+    echo "FAIL copilot: the reader runs on Haiku"
+    fail=1
+  fi
+  echo "     copilot: $(jq -r '.totalPremiumRequestCost' "$t/copilot-usage.json" 2>/dev/null) premium request(s)"
+}
+
+[ $# -gt 0 ] || set -- gate model pause copilot
 for c in "$@"; do "case_$c"; done
 
 total=0

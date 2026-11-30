@@ -1,0 +1,8 @@
+{
+  "name": "shunt",
+  "description": "Hands bulk reading to a cheap model and returns cited answers.",
+  "author": { "name": "Adrian Zvizdenco" },
+  "agents": ".github/plugin/agents",
+  "skills": "skills",
+  "hooks": ".github/plugin/hooks.json"
+}

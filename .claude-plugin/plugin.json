@@ -1,6 +1,6 @@
 {
   "name": "shunt",
-  "description": "Hands bulk reading and pattern-following code to a cheap model, so the expensive main model only sees the answer. Warns before an expensive resume after a long pause.",
+  "description": "Hands bulk reading to a cheap model and returns cited answers. Includes an optional warning before resuming after a long pause.",
   "author": { "name": "Adrian Zvizdenco" },
   "version": "0.0.1"
 }

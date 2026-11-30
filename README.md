@@ -25,6 +25,31 @@ claude plugin install shunt@shunt-skill
 
 Or try it from a local clone without installing: `claude --plugin-dir /path/to/shunt-skill`.
 
+### GitHub Copilot CLI
+
+```sh
+copilot plugin install <owner>/shunt-skill
+```
+
+Or from a local clone: `copilot --plugin-dir /path/to/shunt-skill`. Copilot reads `.github/plugin/plugin.json`, with its own copies of the agents on `claude-haiku-5.5` and a hook file of its own; the skill and the hook scripts are shared with Claude Code.
+
+- Copilot runs a plugin's hooks only in a folder you trust: answer its folder-trust prompt, or pass `--trust-folder` to a `-p` run. Without that, the agents and skill work but nothing is enforced.
+- The pause guard isn't part of the Copilot version.
+- Copilot's agents take their model from their agent files. To use another model, change `[env.copilot]` in this repository's `shunt.toml` and run `scripts/build-harnesses.sh`; your own `shunt.toml` changes only the gate's settings there.
+- On AI-credit billing, every token counts, so shunt saves what it saves in Claude Code. On legacy premium-request billing, a session costs one request per prompt you send, whatever happens inside it, so shunt saves nothing.
+
+### Antigravity
+
+Antigravity reads agents from a fixed `agents/` folder, in its own format, so it has a plugin folder of its own, `antigravity/`, with the agents on the `flash` tier and copies of the skill and the gate. Install that folder, not the repository root:
+
+```sh
+agy plugin install /path/to/shunt-skill/antigravity
+```
+
+- Antigravity's hook input doesn't say whether a call comes from a subagent, so the gate also applies to the reader. The reader reads long files in ranges, which pass.
+- The gate needs `jq` there; without it, nothing is enforced.
+- Built from Antigravity's documentation and checked with recorded inputs, but not yet run in Antigravity itself.
+
 Requirements:
 
 - A POSIX shell: macOS, Linux, WSL, or Windows with Git Bash. On Windows without Git Bash, hooks don't run; the agents and the skill still work.
@@ -128,6 +153,14 @@ shunt-skill/
 ├── .claude-plugin/
 │   ├── marketplace.json     # the marketplace: one plugin, "shunt", at "./"
 │   └── plugin.json          # the plugin's name, description and author
+├── .github/plugin/          # Copilot CLI's view of the plugin
+│   ├── plugin.json          # points Copilot at the folders below and at skills/
+│   ├── hooks.json           # runs hooks/gate-copilot.sh on view and bash
+│   └── agents/*.agent.md    # generated: the agents with Copilot's model and tool names
+├── antigravity/             # Antigravity's plugin folder, installed on its own
+│   ├── .antigravity-plugin/plugin.json
+│   ├── hooks.json           # the gate on view_file and run_command
+│   └── agents/, skills/, hooks/, shunt.toml   # generated copies
 ├── agents/
 │   └── reader.md            # shunt:reader: answers one question about files, on Haiku
 ├── skills/

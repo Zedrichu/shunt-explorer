@@ -1,0 +1,11 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "shunt",
+  "displayName": "Shunt",
+  "description": "Hands bulk reading to a cheap model and returns cited answers.",
+  "suggestedPrompts": [
+    "Give me an overview of this repository's source folder",
+    "Summarize the longest document in docs/",
+    "List the failures and exact error messages in the saved test log"
+  ]
+}

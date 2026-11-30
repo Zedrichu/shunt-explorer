@@ -1,0 +1,60 @@
+#!/bin/sh
+# Benchmark in Copilot CLI: the prompts of the eval cases tagged "reads", with
+# shunt and without any plugin, on one main model, in the fixture repository.
+# Prints AI credits per case from Copilot's usage file, and how many runs
+# handed off to a shunt agent. It doesn't grade answers; claude plugin eval does
+# that for Claude Code. Costs AI credits (premium requests on legacy billing,
+# where shunt can't save anything). Run it outside Claude Code's sandbox.
+# Every run allows all tools, inside a throwaway copy of the fixture.
+#
+# usage: tests/bench/copilot [model]     (default: claude-sonnet-5.5)
+# env:   SHUNT_BENCH_RUNS (2), SHUNT_BENCH_TAG (reads)
+set -u
+root=$(cd "$(dirname "$0")/../.." && pwd)
+model=${1:-claude-sonnet-5.5}
+runs=${SHUNT_BENCH_RUNS:-2}
+tag=${SHUNT_BENCH_TAG:-reads}
+out=$(mktemp -d)
+
+prompt() { # case.yaml -> its prompt on one line, plain or folded (>-)
+  awk '/^  prompt:/ { sub(/^  prompt: *(>-)? */, ""); if ($0 != "") { print; exit }; f = 1; next }
+       f && /^    / { sub(/^ +/, ""); printf "%s ", $0; next }
+       f { exit }' "$1"
+}
+
+for c in "$root"/evals/*/case.yaml; do
+  grep -q "^tags:.*[[ ]${tag}[],]" "$c" || continue
+  name=$(basename "$(dirname "$c")")
+  p=$(prompt "$c")
+  for arm in with without; do
+    i=1
+    while [ "$i" -le "$runs" ]; do
+      echo "running $name, $arm shunt, $i of $runs ..." >&2
+      d=$out/$name.$arm.$i
+      sh "$root/tests/fixture/build" "$d" >/dev/null
+      if [ "$arm" = with ]; then set -- --plugin-dir "$root"; else set --; fi
+      (cd "$d" && COPILOT_PLUGIN_DIR_ONLY=1 copilot --trust-folder -p "$p" "$@" --allow-all-tools --no-ask-user -s \
+        --model "$model" --usage-output-file "$d.usage.json") >"$d.log" 2>&1
+      i=$((i + 1))
+    done
+  done
+done
+
+printf '%-16s %12s %12s %7s %8s\n' case 'AIC w/o' 'AIC with' saving 'handoffs'
+for u in "$out"/*.usage.json; do
+  [ -s "$u" ] || { echo "no usage file: $u, see ${u%.usage.json}.log" >&2; continue; }
+  f=${u##*/}
+  jq -r --arg c "${f%%.*}" --arg a "$(echo "$f" | cut -d. -f2)" \
+    '[$c, $a, (.totalNanoAiu // 0) / 1e9, ([.agentMetrics[]? | select(.agentName // "" | startswith("shunt:"))] | length)] | @tsv' "$u"
+done | awk -F'\t' '
+  { n[$1 FS $2]++; aic[$1 FS $2] += $3; if ($4 > 0) h[$1]++; cases[$1] = 1 }
+  END {
+    for (c in cases) {
+      o = n[c FS "without"] ? aic[c FS "without"] / n[c FS "without"] : 0
+      w = n[c FS "with"] ? aic[c FS "with"] / n[c FS "with"] : 0
+      printf "%-16s %12.3f %12.3f %6.0f%% %4d of %d\n", c, o, w, (o > 0 ? (1 - w / o) * 100 : 0), h[c], n[c FS "with"]
+      to += o; tw += w
+    }
+    printf "%-16s %12.3f %12.3f %6.0f%%\n", "(all cases)", to, tw, (to > 0 ? (1 - tw / to) * 100 : 0)
+  }'
+echo "model $model, $runs run(s) per arm; logs and usage files in $out"
