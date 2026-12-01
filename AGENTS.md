@@ -20,7 +20,7 @@ A multi-harness plugin that hands bulk reading to a cheaper model. README.md hol
 ## Rules
 
 - The plugin works on a bare harness: no other plugins, no CLAUDE.md, no settings are assumed present alongside. Don't depend on anything else being installed.
-- Harness details (input fields, tool names, output format, wording) stay in that harness's gate script; the decision stays in `gate-core`. Each gate script sets `SHUNT_HARNESS`, which picks its `[env.<harness>]` settings. Hooks are POSIX `sh`. They use `jq` when it's there; the gate falls back to `sed`, and the pause guard stays silent without it.
+- Harness details (input fields, tool names, output format, wording) stay in that harness's gate script; the decision stays in `gate-core`. Each gate script sets `SHUNT_HARNESS`, which picks its `[env.<harness>]` settings.
 - Hooks deny or block, or print nothing and exit 0. The one `allow` is the gate's Agent branch, which changes the model of a call to shunt's own agents; never add another, since an `allow` skips the user's permission prompt.
 - A hook that hits anything unexpected makes no decision.
 - The gate only watches the main conversation; subagent calls (with an `agent_id`) pass.

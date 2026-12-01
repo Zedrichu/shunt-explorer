@@ -1,8 +1,15 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "shunt",
-  "displayName": "Shunt",
-  "description": "Hands bulk reading to a cheap model and returns cited answers.",
+  "displayName": "Shunt Explorer",
+  "version": "1.0.0",
+  "description": "Shunts exploration from expensive session models to cheap subagents. Redirects bulk reading to mini-model subagents and returns concise, cited answers that preserve main context. Useful for exploring large files, logs, long command outputs from files and unfamiliar directories.",
+  "author": {
+    "name": "Adrian Zvizdenco",
+    "url": "https://github.com/Zedrichu"
+  },
+  "repository": "https://github.com/Zedrichu/shunt-explorer",
+  "license": "MIT",
   "suggestedPrompts": [
     "Give me an overview of this repository's source folder",
     "Summarize the longest document in docs/",

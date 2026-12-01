@@ -1,12 +1,16 @@
 {
-  "name": "shunt-skill",
-  "description": "Shunt: spend fewer tokens of the expensive model on reading.",
-  "owner": { "name": "Adrian Zvizdenco" },
+  "name": "shunt-explorer",
+  "owner": {
+    "name": "Adrian Zvizdenco",
+    "url": "https://github.com/Zedrichu"
+  },
+  "description": "Shunt: explore large codebases and files with small efficient models, reducing the token usage and context window on the main session model.",
   "plugins": [
     {
       "name": "shunt",
       "source": "./",
-      "description": "Hands bulk reading to a cheap model and returns cited answers. Includes an optional warning before resuming after a long pause."
+      "description": "Redirects bulk reading from your main session model to cheap subagents and returns concise, cited answers. Useful for exploring large files, logs, long command outputs from files and unfamiliar directories.",
+      "category": "utility"
     }
   ]
 }

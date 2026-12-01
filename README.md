@@ -19,19 +19,19 @@ Shunt targets tool output in the context, which was 32% of that bill, and the pa
 ## Install
 
 ```sh
-claude plugin marketplace add <owner>/shunt-skill
-claude plugin install shunt@shunt-skill
+claude plugin marketplace add <owner>/shunt-explorer
+claude plugin install shunt@shunt-explorer
 ```
 
-Or try it from a local clone without installing: `claude --plugin-dir /path/to/shunt-skill`.
+Or try it from a local clone without installing: `claude --plugin-dir /path/to/shunt-explorer`.
 
 ### GitHub Copilot CLI
 
 ```sh
-copilot plugin install <owner>/shunt-skill
+copilot plugin install <owner>/shunt-explorer
 ```
 
-Or from a local clone: `copilot --plugin-dir /path/to/shunt-skill`. Copilot reads `.github/plugin/plugin.json`, with its own copies of the agents on `claude-haiku-5.5` and a hook file of its own; the skill and the hook scripts are shared with Claude Code.
+Or from a local clone: `copilot --plugin-dir /path/to/shunt-explorer`.
 
 - Copilot runs a plugin's hooks only in a folder you trust: answer its folder-trust prompt, or pass `--trust-folder` to a `-p` run. Without that, the agents and skill work but nothing is enforced.
 - The pause guard isn't part of the Copilot version.
@@ -43,7 +43,7 @@ Or from a local clone: `copilot --plugin-dir /path/to/shunt-skill`. Copilot read
 Antigravity reads agents from a fixed `agents/` folder, in its own format, so it has a plugin folder of its own, `antigravity/`, with the agents on the `flash` tier and copies of the skill and the gate. Install that folder, not the repository root:
 
 ```sh
-agy plugin install /path/to/shunt-skill/antigravity
+agy plugin install /path/to/shunt-explorer/antigravity
 ```
 
 - Antigravity's hook input doesn't say whether a call comes from a subagent, so the gate also applies to the reader. The reader reads long files in ranges, which pass.
@@ -267,7 +267,7 @@ file paths and line numbers. Never edit files.
 The repository is both the marketplace and its one plugin. Claude Code loads `.claude-plugin/`, `agents/`, `skills/` and `hooks/`, and the hooks read `shunt.toml`; the rest is for development.
 
 ```text
-shunt-skill/
+shunt-explorer/
 ├── .claude-plugin/
 │   ├── marketplace.json     # the marketplace: one plugin, "shunt", at "./"
 │   └── plugin.json          # the plugin's name, description and author
