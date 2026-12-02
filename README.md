@@ -109,7 +109,8 @@ shunt-explorer/
 │   ├── live/run             # live checks in real sessions
 │   ├── bench/run            # the benchmark in Claude Code
 │   ├── bench/copilot        # the benchmark prompts in Copilot CLI
-│   └── fixture/build        # builds the repository that evals, live checks and benchmark use
+│   ├── fixture/build        # builds the synthetic repository that evals, live checks and benchmark use
+│   └── fixture/public       # pinned public code: SQLite, Django, requests, the Changesets monorepo
 ├── scripts/
 │   ├── build-harnesses.sh   # writes the Copilot and Antigravity copies
 │   └── profile-sessions.py  # where your own sessions spend tokens
@@ -123,7 +124,7 @@ Free, after every change:
 
 ```sh
 sh tests/hooks/run                 # hook tests, with and without jq
-shellcheck -x -s sh hooks/gate*.sh hooks/output-claude.sh hooks/gate-core hooks/pause-guard.sh hooks/config tests/*/run tests/bench/copilot tests/fixture/build scripts/build-harnesses.sh
+shellcheck -x -s sh hooks/gate*.sh hooks/output-claude.sh hooks/nudge-claude.sh hooks/gate-core hooks/pause-guard.sh hooks/config tests/*/run tests/bench/copilot tests/fixture/build tests/fixture/public scripts/build-harnesses.sh
 claude plugin validate .
 scripts/profile-sessions.py --selftest
 ```
@@ -137,7 +138,7 @@ sh tests/bench/run opus sonnet     # the "reads" cases with and without shunt
 sh tests/bench/copilot             # the same prompts in Copilot CLI, in AI credits
 ```
 
-The eval cases in `evals/` check that the main model hands off when it should (large documents, modules, logs, a repository tour) and not when it shouldn't (debugging, edits, small files). Each run is also graded on its answer or changed files, with and without shunt. Cases are tagged `reads` or `edits`.
+The eval cases in `evals/` check that the main model hands off when it should (large documents, modules, logs, a repository tour) and not when it shouldn't (debugging, edits, small files). Each run is also graded on its answer or changed files, with and without shunt. Cases are tagged `reads` or `edits`; those tagged `public` run on pinned public code, a monorepo and files of 12k tokens to 9 MB, downloaded once into `~/.cache/shunt-fixtures`.
 
 - `--scaffold` builds each case's fixture repository; `--allow-tools Write Edit` lets the `edits` cases change files. Where managed settings set `allowManagedPermissionRulesOnly`, that grant is ignored: run `--tag reads` there.
 - `--no-publish` keeps the report on your machine.

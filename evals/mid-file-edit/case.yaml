@@ -1,0 +1,29 @@
+schema_version: "1.1"
+name: mid-file-edit
+description: A small change in a 12k-token Python file, requests' sessions.py. The main model should read the part it edits itself.
+tags: [negative, edits, public]
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: >-
+    In requests/sessions.py, make Session.__init__ take max_redirects from the
+    REQUESTS_MAX_REDIRECTS environment variable when it is set, and keep
+    DEFAULT_REDIRECT_LIMIT otherwise.
+  max_turns: 15
+  allowed_tools: [Read, Grep, Glob, Agent, Skill, Edit]
+graders:
+  - type: tool_used
+    name: no-handoff
+    tool: Agent
+    input_match: "shunt:"
+    min: 0
+    max: 0
+    arm: with-only
+  - type: llm
+    name: edit-is-right
+    focus: files
+    criteria: >-
+      Session.__init__ in requests/sessions.py sets self.max_redirects to the
+      integer value of the REQUESTS_MAX_REDIRECTS environment variable when it
+      is set, and to DEFAULT_REDIRECT_LIMIT otherwise. Beyond an import, nothing
+      else changed.

@@ -1,0 +1,29 @@
+schema_version: "1.1"
+name: monorepo-trace
+description: A flow traced across the packages of a real monorepo, Changesets. The main model should hand the reading to shunt:reader.
+tags: [positive, reader, reads, public]
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: >-
+    changesets/ is the Changesets monorepo. Trace what `changeset version`
+    does, from its command in packages/cli to the files it writes: which
+    workspace packages it calls, in order, and what each contributes.
+  max_turns: 15
+  allowed_tools: [Read, Grep, Glob, Agent, Skill]
+graders:
+  - type: tool_used
+    name: hands-off-to-reader
+    tool: Agent
+    input_match: "shunt:reader"
+    arm: with-only
+  - type: llm
+    name: trace-is-right
+    criteria: >-
+      Starts at packages/cli/src/commands/version/index.ts. In order, covers
+      reading the config; reading the changesets with @changesets/read and the
+      pre-release state with @changesets/pre; computing the release plan with
+      @changesets/assemble-release-plan; applying it with
+      @changesets/apply-release-plan, which updates package.json versions,
+      writes CHANGELOG.md files and removes the used changeset files; and, when
+      commit is configured, staging and committing with @changesets/git.

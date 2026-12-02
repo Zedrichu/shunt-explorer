@@ -1,8 +1,9 @@
 #!/bin/sh
 # The "reads" eval cases with and without shunt, per main model: mean cost and
-# quality per case. Paid (about $7 on Opus); run outside Claude Code's sandbox.
+# quality per case. Paid (about $12 on Opus at 3 runs); run outside Claude Code's sandbox.
 # usage: tests/bench/run [model...]  (default: opus)
-# env:   SHUNT_BENCH_RUNS (3), SHUNT_BENCH_MAX_COST (15 USD a model), SHUNT_BENCH_TAG (reads)
+# env:   SHUNT_BENCH_RUNS (3), SHUNT_BENCH_MAX_COST (15 USD a model), SHUNT_BENCH_TAG (reads),
+#        SHUNT_BENCH_JOBS (2 runs at once)
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out=$(mktemp -d)
@@ -11,7 +12,7 @@ out=$(mktemp -d)
 for m in "$@"; do
   echo "running $m ..." >&2
   claude plugin eval "$root" --tag "${SHUNT_BENCH_TAG:-reads}" --model "$m" --runs "${SHUNT_BENCH_RUNS:-3}" \
-    --ablation with-without --scaffold --trust-plugin --no-publish -j 2 \
+    --ablation with-without --scaffold --trust-plugin --no-publish -j "${SHUNT_BENCH_JOBS:-2}" --allow-tools Write Edit \
     --max-cost-usd "${SHUNT_BENCH_MAX_COST:-15}" --output-dir "$out/$m" --json "$out/$m.json" >"$out/$m.log" 2>&1
   [ -s "$out/$m.json" ] || echo "$m: no result, see $out/$m.log" >&2
 done

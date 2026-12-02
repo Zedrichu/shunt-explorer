@@ -1,0 +1,37 @@
+#!/bin/sh
+# Builds the fixture of pinned public code for the evals and benchmark: a monorepo,
+# a 9 MB C file and real Python modules. Downloads once into a cache; needs curl.
+# usage: tests/fixture/public [DIR]  (default: the current directory)
+# env:   SHUNT_FIXTURE_CACHE (~/.cache/shunt-fixtures)
+set -eu
+cache=${SHUNT_FIXTURE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/shunt-fixtures}
+dir=${1:-.}
+mkdir -p "$cache" "$dir"
+dir=$(cd "$dir" && pwd)
+
+# fetch NAME URL [SHA256]: download once; parallel eval runs share the cache.
+fetch() {
+  [ -s "$cache/$1" ] && return 0
+  tmp=$(mktemp "$cache/.$1.XXXXXX")
+  curl -fsSL -o "$tmp" "$2"
+  if [ -n "${3:-}" ] && [ "$(sha256sum "$tmp" | cut -d' ' -f1)" != "$3" ]; then
+    rm -f "$tmp"
+    echo "fixture: $1 checksum mismatch" >&2
+    exit 1
+  fi
+  mv -f "$tmp" "$cache/$1"
+}
+gh=https://codeload.github.com
+fetch sqlite-3460000.tgz https://www.sqlite.org/2024/sqlite-autoconf-3460000.tar.gz \
+  6f8e6a7b335273748816f9b3b62bbdc372a889de8782d7f048c653a447417a7d
+fetch django-617bcf6.tgz $gh/django/django/tar.gz/617bcf611f3daa796e4054ba041089ece30a32fc     # 5.0
+fetch requests-0e322af.tgz $gh/psf/requests/tar.gz/0e322af87745eff34caffe4df68456ebc20d9068 # v2.32.3
+fetch changesets-c0b1d4c.tgz $gh/changesets/changesets/tar.gz/c0b1d4c53775b77500559ee21ee11cd26dc014a6
+
+cd "$dir"
+mkdir -p sqlite changesets requests django
+tar xzf "$cache/sqlite-3460000.tgz" -C sqlite --strip-components=1 sqlite-autoconf-3460000/sqlite3.c
+tar xzf "$cache/changesets-c0b1d4c.tgz" -C changesets --strip-components=1
+tar xzf "$cache/requests-0e322af.tgz" -C requests --strip-components=3 requests-0e322af87745eff34caffe4df68456ebc20d9068/src/requests
+tar xzf "$cache/django-617bcf6.tgz" -C django --strip-components=2 django-617bcf611f3daa796e4054ba041089ece30a32fc/django/db
+if command -v git >/dev/null 2>&1; then git init -q . || true; fi

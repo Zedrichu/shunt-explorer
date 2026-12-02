@@ -1,0 +1,29 @@
+schema_version: "1.1"
+name: mid-file-explore
+description: A question about one 12k-token Python file, requests' sessions.py, just over the gate's threshold. The main model should hand the reading to shunt:reader.
+tags: [positive, reader, reads, public]
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: >-
+    How does requests/sessions.py handle redirects? Cover the methods involved,
+    when the HTTP method changes, when the Authorization header is dropped, and
+    the redirect limit.
+  max_turns: 15
+  allowed_tools: [Read, Grep, Glob, Agent, Skill]
+graders:
+  - type: tool_used
+    name: hands-off-to-reader
+    tool: Agent
+    input_match: "shunt:reader"
+    arm: with-only
+  - type: llm
+    name: answer-is-right
+    criteria: >-
+      Names resolve_redirects as the loop, with get_redirect_target,
+      rebuild_method, rebuild_auth (with should_strip_auth) and
+      rebuild_proxies. The method becomes GET on a 303 or a 302 unless it is
+      HEAD, and a POST becomes GET on a 301. Authorization is dropped when the
+      host changes, or the scheme or port changes, except http to https on the
+      default ports. The limit is max_redirects, DEFAULT_REDIRECT_LIMIT or 30,
+      after which TooManyRedirects is raised.

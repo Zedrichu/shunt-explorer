@@ -1,0 +1,26 @@
+schema_version: "1.1"
+name: giant-c-file
+description: A question about a 9 MB C file, the SQLite amalgamation. The main model should hand the reading to shunt:reader.
+tags: [positive, reader, reads, public]
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: >-
+    sqlite/sqlite3.c is the SQLite 3.46 amalgamation. How does SQLite decide
+    when to run an automatic WAL checkpoint? Name the functions involved and
+    the default threshold, with line numbers.
+  max_turns: 15
+  allowed_tools: [Read, Grep, Glob, Agent, Skill]
+graders:
+  - type: tool_used
+    name: hands-off-to-reader
+    tool: Agent
+    input_match: "shunt:reader"
+    arm: with-only
+  - type: llm
+    name: answer-is-right
+    criteria: >-
+      Names sqlite3_wal_autocheckpoint and sqlite3WalDefaultHook, and the
+      default of 1000 frames or pages (SQLITE_DEFAULT_WAL_AUTOCHECKPOINT). Says
+      the hook calls sqlite3_wal_checkpoint once the WAL holds at least that
+      many frames after a commit. Gives line numbers; they need not be exact.

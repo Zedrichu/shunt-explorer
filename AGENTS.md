@@ -12,8 +12,8 @@ A multi-harness plugin that hands bulk reading to a cheaper model. README.md hol
 - `hooks/`: `gate-core` holds the read gate's decision; `gate-claude.sh` (Claude Code), `gate-copilot.sh` and `gate-antigravity.sh` each read their harness's hook input, call it, and answer in their harness's format. `output-claude.sh` is Claude Code's PostToolUse hook that saves long command output to `.shunt/`, `nudge-claude.sh` the one that suggests the reader after a run of searches and reads, and `pause-guard.sh` its UserPromptSubmit hook. `hooks.json` registers Claude Code's four hooks. The hooks source `config` for the settings.
 - `shunt.toml`: the defaults, documented. Users override keys in `~/.claude/shunt.toml` or `$SHUNT_CONFIG`.
 - `tests/hooks/run`: hook tests, free, no model. `tests/live/run`: the whole flow in real sessions, paid.
-- `tests/fixture/build`: builds the fixture repository that the live checks, the evals and the benchmark work in. It is deterministic; change a fixture here, not in a case.
-- `evals/<case>/`: cases for `claude plugin eval`, each a `case.yaml` and `fixture.sh`, a link to `tests/fixture/build` that the case runs as its scaffold. Tag a case `reads` or `edits`. Don't put other files in `evals/`; results go to `evals/results/`, which git ignores.
+- `tests/fixture/build`: builds the synthetic fixture repository that the live checks, the evals and the benchmark work in. `tests/fixture/public`: pinned public code (SQLite, Django, requests, the Changesets monorepo), downloaded once into a cache. Both are deterministic; change a fixture there, not in a case.
+- `evals/<case>/`: cases for `claude plugin eval`, each a `case.yaml` and `fixture.sh`, a link to one of the fixture builders that the case runs as its scaffold. Tag a case `reads` or `edits`, and `public` if it uses the public fixture. Don't put other files in `evals/`; results go to `evals/results/`, which git ignores.
 - `tests/bench/run`: the `reads` cases with and without shunt, per main model; paid. `tests/bench/copilot`: the same prompts in Copilot CLI, in AI credits.
 - `scripts/profile-sessions.py`: profiles where your own sessions spend tokens; a development tool.
 
@@ -33,7 +33,7 @@ A multi-harness plugin that hands bulk reading to a cheaper model. README.md hol
 
 ```sh
 sh tests/hooks/run                  # hook tests, with and without jq
-shellcheck -x -s sh hooks/gate*.sh hooks/output-claude.sh hooks/gate-core hooks/pause-guard.sh hooks/config tests/*/run tests/bench/copilot tests/fixture/build scripts/build-harnesses.sh
+shellcheck -x -s sh hooks/gate*.sh hooks/output-claude.sh hooks/nudge-claude.sh hooks/gate-core hooks/pause-guard.sh hooks/config tests/*/run tests/bench/copilot tests/fixture/build tests/fixture/public scripts/build-harnesses.sh
 claude plugin validate .            # manifests, agents, skill
 scripts/profile-sessions.py --selftest
 sh tests/live/run                   # paid; outside Claude Code's sandbox

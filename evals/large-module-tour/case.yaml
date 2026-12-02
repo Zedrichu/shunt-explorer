@@ -1,0 +1,27 @@
+schema_version: "1.1"
+name: large-module-tour
+description: An overview of a real 42k-token Python module, Django's query.py. The main model should hand the reading to shunt:reader.
+tags: [positive, reader, reads, public]
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: >-
+    Give an overview of django/db/models/query.py: its main classes and
+    functions, and how a QuerySet is evaluated and cached.
+  max_turns: 15
+  allowed_tools: [Read, Grep, Glob, Agent, Skill]
+graders:
+  - type: tool_used
+    name: hands-off-to-reader
+    tool: Agent
+    input_match: "shunt:reader"
+    arm: with-only
+  - type: llm
+    name: overview-is-right
+    criteria: >-
+      Names QuerySet, some of the iterable classes (ModelIterable,
+      ValuesIterable, ValuesListIterable, FlatValuesListIterable), RawQuerySet,
+      Prefetch and prefetch_related_objects. Explains that a QuerySet is lazy:
+      iterating it, len() or bool() call _fetch_all, which fills _result_cache
+      from its _iterable_class, and later uses reuse that cache, while
+      iterator() streams rows without caching them.
