@@ -68,9 +68,7 @@ Shunt saves when the main model hands off, and it hands off when it expects a lo
 
 All 110 answers with the new descriptions passed the judge; in the first comparison, 3 in 220 failed, each a borderline call. Runs of three misled: the failing log saved 62% in one such run and 0% in the next. The two arms with shunt ran apart, so the "now" column compares across runs; the arm without shunt varied little within its ten runs. With Haiku as the main model, an earlier run saw no saving.
 
-Not measured:
 
-- **The 6k threshold when editing.** The `mid-file-edit` case edits the 12k-token `sessions.py`, but needs `--allow-tools Edit`, which managed settings with `allowManagedPermissionRulesOnly` ignore. When exploring the same file, the gate changed nothing: the model never read it whole.
 - **The nudge on its own.** The second arm changed the descriptions and added the nudge together. The nudge fires after four searches and reads in a row, so it can only change the tail of a task.
 - **The output hook.** Eval cases get Bash only with `--allow-tools Bash`, where the eval's Bash sandbox can start. The hook has hook tests only.
 - **Long sessions.** A fixture task is one prompt; in a long session, every later turn pays again for what a read added.
