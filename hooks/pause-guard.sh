@@ -1,10 +1,8 @@
 #!/bin/sh
 # shellcheck source-path=SCRIPTDIR
-# shunt pause guard: a UserPromptSubmit hook.
-# After a long pause the prompt cache has expired, and the next model call
-# writes the whole context to the cache again. This stops the first prompt
-# after such a pause, once, and says what sending it will cost. Sending the
-# same prompt again goes through. Silent in every other case, and without jq.
+# Claude Code UserPromptSubmit hook. After a pause long enough for the prompt
+# cache to expire, stops the next prompt once and says what resuming costs.
+# Needs jq.
 
 [ "${SHUNT_OFF:-0}" = 1 ] && exit 0
 command -v jq >/dev/null 2>&1 || exit 0

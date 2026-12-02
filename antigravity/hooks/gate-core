@@ -1,22 +1,15 @@
 # shellcheck shell=sh
-# The read gate's decision, shared by one gate script per harness: gate-claude.sh
-# (Claude Code), gate-copilot.sh and gate-antigravity.sh. Each of them reads
-# its harness's hook input, sources this file and config, calls shunt_gate, and
-# prints the denial in its harness's format. Harness details stay there.
+# The read gate's decision, shared by each harness's gate script.
 
-# Without jq, read plain values from the compact JSON in $input. A value with
-# an escaped character doesn't match, reads as empty, and the gate makes no
-# decision.
+# Without jq: plain values from the JSON in $input. An escaped value reads as
+# empty, so the gate makes no decision.
 # shellcheck disable=SC2154 # $input is set by the gate that sources this file
 shunt_str() { printf '%s' "$input" | sed -n "s/.*\"$1\": *\"\([^\"\\\\]*\)\".*/\1/p" | head -n 1; }
 shunt_has() { printf '%s' "$input" | grep -q "\"$1\": *$2" && echo true; } # KEY VALUE-PATTERN
 
-# shunt_gate CWD read FILE READER HOW
-# shunt_gate CWD shell COMMAND READER HOW
-# Prints the reason to deny the call when it reads a large text file whole,
-# and nothing otherwise. READER names shunt's reader in this harness, and HOW
-# says how to read a part with its read tool. Needs config sourced. Call it in
-# $(...), since it changes the directory.
+# shunt_gate CWD read|shell FILE|COMMAND READER HOW
+# Prints why to deny a whole read of a large text file, else nothing. Needs
+# config sourced; call it in $(...), since it changes the directory.
 shunt_gate() {
   dir=$1 kind=$2 target=$3 reader=$4 how=$5
   [ "$(shunt_get gate)" = false ] && return 0
@@ -27,8 +20,7 @@ shunt_gate() {
   if [ "$kind" = read ]; then
     set -- "$target"
   else
-    # Only a plain cat, bat, less or more of files. head, tail and sed -n print
-    # a part by design; pipes, redirects, chains and variables are left alone.
+    # Only a plain cat, bat, less or more; pipes, redirects and chains pass.
     case $target in *'|'* | *'>'* | *'<'* | *';'* | *'&'* | *'$'* | *'`'*) return 0 ;; esac
     set -f
     # shellcheck disable=SC2046 # splitting into words is the point
@@ -49,9 +41,8 @@ shunt_gate() {
   tokens=$((bytes * 2 / 5)) # about 2.5 characters per token
   [ "$tokens" -ge "$min" ] || return 0
 
-  # A tracked file with uncommitted changes is one being edited, and an edit
-  # needs the exact text: let it through. Outside a repository git status
-  # fails and prints nothing; an untracked file prints "??".
+  # A file with uncommitted changes is being edited and needs its exact text.
+  # Outside a repository git prints nothing; an untracked file prints "??".
   if command -v git >/dev/null 2>&1; then
     for f in "$@"; do
       [ -f "$f" ] || continue

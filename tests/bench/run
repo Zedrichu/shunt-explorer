@@ -1,14 +1,8 @@
 #!/bin/sh
-# Benchmark: the eval cases tagged "reads", with shunt and without it (the
-# baseline arm of claude plugin eval), for each main model given. Prints mean
-# cost and mean quality score per case. The quality score leaves out the
-# routing graders, which only make sense with shunt. Paid: on Opus, about
-# $0.25 a run; 3 runs per arm and case can cost several dollars.
-# Run it outside Claude Code's sandbox. Needs claude and jq.
-#
-# usage: tests/bench/run [model...]    (default: opus; e.g. opus opusplan sonnet)
-# env:   SHUNT_BENCH_RUNS (3), SHUNT_BENCH_MAX_COST in USD per model (15),
-#        SHUNT_BENCH_TAG (reads)
+# The "reads" eval cases with and without shunt, per main model: mean cost and
+# quality per case. Paid (about $7 on Opus); run outside Claude Code's sandbox.
+# usage: tests/bench/run [model...]  (default: opus)
+# env:   SHUNT_BENCH_RUNS (3), SHUNT_BENCH_MAX_COST (15 USD a model), SHUNT_BENCH_TAG (reads)
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out=$(mktemp -d)

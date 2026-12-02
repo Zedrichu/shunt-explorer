@@ -1,11 +1,8 @@
 #!/bin/sh
 # shellcheck source-path=SCRIPTDIR
-# shunt gate for Antigravity: a PreToolUse hook on view_file and run_command.
-# Denies a whole read of a large text file and names the cheaper alternative
-# (gate-core); prints nothing otherwise.
-# - The input has no field that marks a subagent's call, so the gate also
-#   applies to the reader, whose ranged reads pass.
-# - The input is nested, so without jq the gate makes no decision.
+# Antigravity PreToolUse hook on view_file and run_command: gate-core's read
+# gate. The input doesn't mark subagent calls, so the reader is gated too; its
+# ranged reads pass. Needs jq, since the input is nested.
 
 [ "${SHUNT_OFF:-0}" = 1 ] && exit 0
 command -v jq >/dev/null 2>&1 || exit 0

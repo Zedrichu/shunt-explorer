@@ -1,16 +1,11 @@
 #!/bin/sh
 # shellcheck disable=SC2329 # the case_* functions are called by name, below
-# Live checks of the whole flow, in real headless Claude Code sessions with
-# this repository loaded as a plugin. Paid: about $0.20 a run at API prices,
-# each session capped by SHUNT_LIVE_BUDGET. Needs claude, jq and git.
-#
-# Run it outside Claude Code's sandbox: inside it, a nested session can't
-# create its session folder and no hook starts.
-#
-# usage: tests/live/run [case...]    cases: gate model pause copilot copilot-direct (default: all)
-# Copilot cases need Copilot CLI and use its existing sign-in. Each session is
-# capped by SHUNT_LIVE_COPILOT_CREDITS (30, the CLI minimum); AI-credit billing
-# varies by usage, while legacy billing charges one premium request.
+# Live checks in real headless sessions with this repository as a plugin. Paid
+# (about $0.20 a run); run outside Claude Code's sandbox, where nested sessions
+# can't start hooks. Needs claude, jq and git; Copilot cases need Copilot CLI.
+# usage: tests/live/run [gate|model|pause|copilot|copilot-direct ...]  (default: all)
+# env:   SHUNT_LIVE_MODEL (haiku), SHUNT_LIVE_BUDGET (0.30 USD a session),
+#        SHUNT_LIVE_COPILOT_CREDITS (30, the CLI minimum)
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 t=$(mktemp -d)

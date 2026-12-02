@@ -1,13 +1,7 @@
 #!/bin/sh
-# Benchmark in Copilot CLI: the prompts of the eval cases tagged "reads", with
-# shunt and without any plugin, on one main model, in the fixture repository.
-# Prints AI credits per case from Copilot's usage file, and how many runs
-# handed off to a shunt agent. It doesn't grade answers; claude plugin eval does
-# that for Claude Code. Costs AI credits (premium requests on legacy billing,
-# where shunt can't save anything). Run it outside Claude Code's sandbox.
-# Every run allows all tools, inside a throwaway copy of the fixture.
-#
-# usage: tests/bench/copilot [model]     (default: claude-sonnet-5.5)
+# The "reads" eval prompts in Copilot CLI, with shunt and without: AI credits
+# and handoffs per case, no grading. Paid; run outside Claude Code's sandbox.
+# usage: tests/bench/copilot [model]  (default: claude-sonnet-5.5)
 # env:   SHUNT_BENCH_RUNS (2), SHUNT_BENCH_TAG (reads)
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)

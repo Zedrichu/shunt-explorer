@@ -1,17 +1,6 @@
 # shellcheck shell=sh
-# shunt settings, sourced by the hooks. POSIX sh and awk; no jq needed.
-#
-# Two files, read the same way:
-#   - the plugin's own shunt.toml, which holds and documents the defaults;
-#   - yours: $SHUNT_CONFIG, else ~/.claude/shunt.toml. Yours wins.
-# Both use a subset of TOML: comments, [sections], and one key = value per
-# line, where a value is a number, true or false, or a "string". Other lines
-# are ignored.
-#
-# shunt_get KEY prints the first value it finds: in your file's
-# [env.<harness>], then its top; then the same two places in the defaults.
-# shunt_default KEY looks in the defaults only. Set $SHUNT_HARNESS before
-# sourcing this if the harness isn't Claude Code.
+# Reads shunt's settings for the hooks, in the order shunt.toml describes.
+# POSIX sh and awk. Set $SHUNT_HARNESS before sourcing; the default is claude-code.
 
 shunt_flatten() { # FILE -> lines of section|key|value
   [ -f "$1" ] || return 0

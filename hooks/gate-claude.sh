@@ -1,14 +1,8 @@
 #!/bin/sh
 # shellcheck source-path=SCRIPTDIR
-# shunt gate for Claude Code: a PreToolUse hook on Read, Bash and Agent, in the
-# main conversation.
-# - Read and Bash: denies a whole read of a large text file and names the
-#   cheaper alternative (gate-core).
-# - Agent: when your shunt.toml picks another model for shunt's reader,
-#   applies it. The Agent tool only takes a changed input together with an
-#   "allow", so this is the one case where the hook approves a call.
-# In every other case it prints nothing, which leaves the normal permission
-# flow in charge.
+# Claude Code PreToolUse hook on Read, Bash and Agent, main conversation only.
+# Read, Bash: gate-core's read gate. Agent: applies shunt.toml's reader model,
+# the one "allow", since the Agent tool takes a changed input only with one.
 
 [ "${SHUNT_OFF:-0}" = 1 ] && exit 0
 input=$(cat)
@@ -23,8 +17,7 @@ else
   limit=$(shunt_has limit '[0-9]') large=$(shunt_has allow_large true)
 fi
 
-# Only the main conversation: a subagent's reads stay in its own context, and
-# shunt's reader, other plugins' agents and a user's Haiku Explore must work.
+# Subagents' reads stay in their own context.
 [ -n "$agent" ] && exit 0
 
 # shellcheck source=config

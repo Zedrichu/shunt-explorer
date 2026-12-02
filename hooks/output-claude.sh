@@ -1,13 +1,9 @@
 #!/bin/sh
 # shellcheck source-path=SCRIPTDIR
-# shunt output hook for Claude Code: a PostToolUse hook on Bash, in the main
-# conversation. When a command prints more than read_min_tokens, it saves the
-# whole output to .shunt/ and shows the main model only the last lines and
-# the file's path, to ask shunt:reader about or to read in part.
-# A command that fails reaches PostToolUseFailure instead, which can't change
-# the output, so this only sees commands that succeed.
-# Needs jq. Without it, and in every other case, it prints nothing and the
-# output passes as it is.
+# Claude Code PostToolUse hook on Bash, main conversation only. Saves a
+# successful command's output over read_min_tokens to .shunt/, and shows the
+# model its tail and the file's path. Failed commands go to PostToolUseFailure,
+# which can't replace output. Needs jq.
 
 [ "${SHUNT_OFF:-0}" = 1 ] && exit 0
 command -v jq >/dev/null 2>&1 || exit 0

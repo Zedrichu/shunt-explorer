@@ -1,16 +1,7 @@
 #!/bin/sh
-# Writes the Copilot and Antigravity copies of shunt from the Claude Code
-# files, which are the source of truth:
-#   .github/plugin/agents/*.agent.md   the agents, with Copilot's model and tool names
-#   antigravity/                       Antigravity's plugin folder: agents with its
-#                                      model tier and tool names, and copies of the
-#                                      skill, its gate and shunt.toml
-# The models come from shunt.toml's [env.copilot] and [env.antigravity]. Run
-# this after changing agents/, skills/, the hooks Antigravity uses
-# (gate-antigravity.sh, gate-core, config) or shunt.toml; tests/hooks/run fails while the copies are out of date. The
-# manifests and hook files next to the copies are written by hand.
-#
-# usage: scripts/build-harnesses.sh [ROOT]   (default: this repository)
+# Writes the Copilot and Antigravity copies from the Claude Code files, with
+# models from shunt.toml. Their manifests and hook files are hand-written.
+# usage: scripts/build-harnesses.sh [ROOT]  (default: this repository)
 set -eu
 src=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-$src}

@@ -1,10 +1,8 @@
 #!/bin/sh
 # shellcheck source-path=SCRIPTDIR
-# shunt gate for GitHub Copilot CLI: a preToolUse hook on view and bash, in the
-# main conversation. Denies a whole read of a large text file and names the
-# cheaper alternative (gate-core); prints nothing otherwise. Copilot's agents
-# take their model from their agent files, so task calls aren't handled here.
-# Copilot denies a call when a hook exits non-zero, so hooks.json adds || true.
+# Copilot CLI preToolUse hook on view and bash, main conversation only:
+# gate-core's read gate. hooks.json adds || true: Copilot denies a call when a
+# hook fails.
 
 [ "${SHUNT_OFF:-0}" = 1 ] && exit 0
 input=$(cat)
