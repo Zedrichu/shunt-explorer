@@ -43,24 +43,35 @@ Tool results were about 32% of the cost. Gating file reads could shift about 2% 
 
 ## Benchmark
 
-Opus 5.5 as the main model, three runs per arm, with and without shunt, on the fixture repository; `tests/bench/run opus` on 2026-12-01. A judge model graded the answers; the run cost $7.08.
+Opus 5.5 as the main model, ten runs per arm, on 2026-12-02. Seven tasks run on the synthetic fixture, four on pinned public code (`tests/fixture/public`). A judge model graded the answers. Costs are means per task.
 
-| Task | Without | With | Saving | Reader hand-offs |
-| --- | ---: | ---: | ---: | --- |
-| Summarize a 24k-token document | $0.28 | $0.09 | 66% | 3/3 |
-| Explain every source file | $0.28 | $0.15 | 45% | 1/3 |
-| Overview of a 22k-token module | $0.26 | $0.15 | 41% | 3/3 |
-| Diagnose a 38k-token failing test log | $0.08 | $0.08 | 0% | 0/3 |
-| Debug failing tests | $0.13 | $0.14 | -3% | 0/3, as intended |
-| Small-file lookup | $0.05 | $0.05 | -4% | 0/3, as intended |
-| Lookup across three small files | $0.06 | $0.06 | -4% | 0/3, as intended |
-| **All seven** | **$1.13** | **$0.72** | **36%** | |
+The arm without shunt and the first arm with it ran together (`SHUNT_BENCH_RUNS=10 tests/bench/run opus`, $38.65). The second arm with shunt ran after the skill and reader descriptions named code questions and the nudge hook was added (`claude plugin eval . --tag reads --ablation none --runs 10`, $14.02).
 
-Every answer passed the judge in both arms. The source-file tour saved 45% with one hand-off in three: the gate made the main model read selectively. The small and debugging tasks cost a few percent more, for the skill's description in the context. A run before the 6k threshold and the output hook gave 34%, within the noise of three runs. With Haiku as the main model, an earlier run saw no saving.
+| Task | Without | With, first | With, now | Saving now | Hand-offs, first → now |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Summarize a 24k-token document | $0.28 | $0.09 | $0.10 | 66% | 10 → 10 |
+| Trace a command across the Changesets monorepo | $0.42 | $0.42 | $0.20 | 54% | 0 → 10 |
+| Explain every source file | $0.28 | $0.15 | $0.14 | 50% | 3 → 9 |
+| Overview of a 22k-token module | $0.26 | $0.16 | $0.16 | 41% | 9 → 8 |
+| Overview of Django's `query.py`, 42k tokens | $0.26 | $0.24 | $0.17 | 33% | 3 → 10 |
+| Find WAL checkpointing in SQLite's 9 MB `sqlite3.c` | $0.16 | $0.17 | $0.15 | 8% | 0 → 0 |
+| Diagnose a 38k-token failing test log | $0.08 | $0.08 | $0.08 | 0% | 0 → 0 |
+| Explain redirects in requests' `sessions.py`, 12k tokens | $0.17 | $0.17 | $0.17 | -1% | 0 → 0 |
+| Debug failing tests | $0.13 | $0.13 | $0.13 | -4% | 0 → 0, as intended |
+| Small-file lookup | $0.05 | $0.05 | $0.05 | -4% | 0 → 0, as intended |
+| Lookup across three small files | $0.06 | $0.06 | $0.06 | -5% | 0 → 0, as intended |
+| **Seven synthetic** | **$1.14** | **$0.72** | **$0.72** | **37%** | |
+| **Four public** | **$1.01** | **$1.00** | **$0.69** | **32%** | |
+| **All eleven** | **$2.15** | **$1.72** | **$1.40** | **35%** | |
+
+Shunt saves when the main model hands off, and it hands off when it expects a long read. With the first descriptions, which spoke of bulk reading, Opus treated questions about code as its own search work: on real code it searched and read ranges, which the gate lets through, and rarely loaded the skill. Once the descriptions named how code works and flows across files, it handed off the monorepo trace and the Django overview every time, and the source-file tour nine times in ten. Questions that point at one place in a large file, such as a function in SQLite or redirects in `sessions.py`, stay with the main model, which finds them in a few searches; little reading reaches its context, so there is little to save. The small and debugging tasks cost a few percent more, for the skill's description in the context, and never handed off.
+
+All 110 answers with the new descriptions passed the judge; in the first comparison, 3 in 220 failed, each a borderline call. Runs of three misled: the failing log saved 62% in one such run and 0% in the next. The two arms with shunt ran apart, so the "now" column compares across runs; the arm without shunt varied little within its ten runs. With Haiku as the main model, an earlier run saw no saving.
 
 Not measured:
 
-- **The 6k threshold.** The fixture has no files between 6k and 16k tokens.
+- **The 6k threshold when editing.** The `mid-file-edit` case edits the 12k-token `sessions.py`, but needs `--allow-tools Edit`, which managed settings with `allowManagedPermissionRulesOnly` ignore. When exploring the same file, the gate changed nothing: the model never read it whole.
+- **The nudge on its own.** The second arm changed the descriptions and added the nudge together. The nudge fires after four searches and reads in a row, so it can only change the tail of a task.
 - **The output hook.** Eval cases get Bash only with `--allow-tools Bash`, where the eval's Bash sandbox can start. The hook has hook tests only.
 - **Long sessions.** A fixture task is one prompt; in a long session, every later turn pays again for what a read added.
 
