@@ -39,5 +39,3 @@ scripts/profile-sessions.py --selftest
 sh tests/live/run                   # paid; outside Claude Code's sandbox
 claude plugin eval . --scaffold --allow-tools Write Edit --no-publish --model opus   # paid; outside the sandbox
 ```
-
-`claude plugin test` is for mods (hooks written as a TypeScript module) and has nothing to run here: shunt's hooks are shell commands, so they also work in Copilot and Antigravity.
