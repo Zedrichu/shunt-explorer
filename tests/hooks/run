@@ -57,6 +57,7 @@ check() { # name, hook, expected, json, [env assignments...]
     *'"decision":"block"'*) got=block ;;
     *'"decision":"deny"'*) got=deny ;; # Antigravity
     *'"updatedToolOutput"'*) got=replace ;;
+    *'"additionalContext"'*) got=context ;;
     *) got="other: $out" ;;
     esac
     # The one allow is the Agent branch's: an allow skips the user's permission prompt.
@@ -226,6 +227,19 @@ check "output gate off" output-claude.sh none "$(o "$t/repo/big.txt")" "$(conf o
 check "output threshold raised" output-claude.sh none "$(o "$t/repo/big.txt")" "$(conf o2 'read_min_tokens = 30000')"
 check "failed call, a string" output-claude.sh none '{"tool_name":"Bash","tool_response":"Exit code 1"}'
 check "other tool's output" output-claude.sh none '{"tool_name":"Read","tool_response":{"stdout":"x"}}'
+
+# Nudge: one note once a session makes nudge_after searches and reads in a row.
+n() { printf '{"session_id":"%s","tool_name":"%s"%s}' "$1" "$2" "${3:+,\"agent_id\":\"$3\"}"; }
+for i in 1 2 3; do check "nudge: read $i of 4" nudge-claude.sh none "$(n s1 Read)"; done
+check "nudge: the 4th" nudge-claude.sh context-jq "$(n s1 Grep)"
+check "nudge: only once" nudge-claude.sh none "$(n s1 Glob)"
+check "nudge: an edit resets" nudge-claude.sh none "$(n s1 Edit)"
+for i in 1 2 3; do check "nudge: after the edit, read $i" nudge-claude.sh none "$(n s1 Read)"; done
+check "nudge: again after the edit" nudge-claude.sh context-jq "$(n s1 Read)"
+for i in 1 2 3 4 5; do check "nudge: a subagent's read $i" nudge-claude.sh none "$(n s2 Read a1)"; done
+for i in 1 2 3 4 5; do check "nudge: off, read $i" nudge-claude.sh none "$(n s3 Read)" "$(conf n1 'nudge_after = 0')"; done
+check "nudge: lowered to 1" nudge-claude.sh context-jq "$(n s4 Read)" "$(conf n2 'nudge_after = 1')"
+check "nudge: no session" nudge-claude.sh none '{"tool_name":"Read"}' "$(conf n3 'nudge_after = 1')"
 
 # The reader file must say what shunt.toml's default says.
 want=$(SHUNT_CONFIG=/nonexistent sh -c '. "$(dirname "$0")/config"; shunt_default reader_model' "$root/hooks/gate-claude.sh")

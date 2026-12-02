@@ -9,6 +9,9 @@ read_min_tokens = 6000
 gate = true
 # Claude Code: save a successful command's output over read_min_tokens to .shunt/.
 output_gate = true
+# Claude Code: after this many searches and reads in a row with no edit or
+# hand-off, suggest the reader once. 0 turns it off.
+nudge_after = 4
 
 # Stop the first prompt once after pause_minutes, if the context is at least
 # pause_min_tokens, and say what resuming costs.

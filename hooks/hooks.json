@@ -10,6 +10,10 @@
       {
         "matcher": "Bash",
         "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}\"/hooks/output-claude.sh" }]
+      },
+      {
+        "matcher": "Read|Grep|Glob|Edit|Write|MultiEdit|NotebookEdit|Agent|Task",
+        "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}\"/hooks/nudge-claude.sh" }]
       }
     ],
     "UserPromptSubmit": [
