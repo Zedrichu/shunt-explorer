@@ -62,7 +62,8 @@ Requirements:
 | --- | --- |
 | `shunt:reader` agent | Reads files, a directory, a log or a diff on Haiku and answers one question, citing `path:line`. |
 | `shunt` skill | Tells the main model when to hand off and when not, and how to keep long command output in a file and ask the reader about it. |
-| Read gate (`hooks/gate*.sh`) | Stops the main model reading a whole text file of over about 16k tokens, with `Read` or `cat` (Copilot's `view`, Antigravity's `view_file`), and points it to the reader or to a partial read. Subagents' reads pass. In Claude Code, also applies the model your settings pick for shunt's reader. |
+| Read gate (`hooks/gate*.sh`) | Stops the main model reading a whole text file of over about 6k tokens (300 to 375 lines of code), with `Read` or `cat` (Copilot's `view`, Antigravity's `view_file`). It points the model to the reader to explore the file, or to a partial read to edit it. A file with uncommitted changes passes, since it is being edited. Subagents' reads pass. In Claude Code, also applies the model your settings pick for shunt's reader. |
+| Output hook (`hooks/output-claude.sh`) | Claude Code only. When a command that succeeds prints over about 6k tokens, it saves the whole output to `.shunt/`, and the main model sees only the last 30 lines and the file's path, to ask the reader about or read in part. Claude Code itself moves output over about 30,000 characters (12k tokens) to a file, so the hook covers the range below that. A failing command's output can't be replaced; Claude Code cuts it to about 10,000 characters. |
 | Pause guard (`hooks/pause-guard.sh`) | Claude Code only. When you send a prompt after an hour's pause in a session of over 50k tokens, it stops the prompt once and says what resuming will cost. Send it again to go on. |
 | Settings (`shunt.toml`) | The defaults: thresholds, and the cheap reader model per harness. Your own file overrides them. |
 
@@ -74,13 +75,13 @@ The hooks never approve your tools: when they have no objection, your normal per
 2. The skill's description sits in the main model's context, so the model knows when to hand work off.
 3. When the main model tries to read a large file whole, the read gate denies the call with a reason. The model then asks `shunt:reader` a question about the file, or reads only the section it needs.
 4. `shunt:reader` runs in a context of its own on Haiku, reads what it needs, and returns a short answer citing `path:line`. Only that answer enters the main context.
-5. Long command output goes to a file, and the reader answers questions about it (the skill shows how).
+5. In Claude Code, long output from a command that succeeds goes to a file automatically, and the reader answers questions about it. Elsewhere, and for failing commands, the skill shows the main model how to redirect the output itself.
 6. When you come back to a large session after the cache has expired, the pause guard tells you what resuming costs before you pay it.
 
 ### Delegation boundary
 
 The reader is for bounded summaries and factual extraction over substantial
-input, roughly 16k tokens (40 KB) or more. Examples are a large document or
+input, roughly 6k tokens (300 to 375 lines of code) or more. Examples are a large document or
 module overview, a broad repository inventory, or the failure names and exact
 messages in a saved log.
 
@@ -136,7 +137,7 @@ delegates nor bypasses the harness's normal permission checks.
 
 ```toml
 # ~/.claude/shunt.toml
-read_min_tokens = 20000        # gate whole reads from 20k tokens instead of 16k
+read_min_tokens = 10000        # gate whole reads from 10k tokens instead of 6k
 
 [env.claude-code]
 reader_model = "sonnet"        # use Sonnet for reading instead of Haiku
@@ -147,8 +148,9 @@ gate = false                   # on a premium-request plan, reading costs nothin
 
 | Key | Default | Effect |
 | --- | --- | --- |
-| `read_min_tokens` | `16000` | Size from which the gate stops a whole read. |
+| `read_min_tokens` | `6000` | Size from which the gate stops a whole read, and from which the output hook saves a command's output. |
 | `gate` | `true` | `false` turns the read gate off. |
+| `output_gate` | `true` | `false` turns the output hook off. |
 | `pause_minutes` | `60` | Pause after which the guard warns. |
 | `pause_min_tokens` | `50000` | Smallest context the guard warns about. |
 | `pause_guard` | `true` | `false` turns the pause guard off. |
@@ -156,14 +158,17 @@ gate = false                   # on a premium-request plan, reading costs nothin
 
 A key is looked up in this order, and the first match wins: your `[env.<harness>]`, the top of your file, then the plugin's defaults. The format is a subset of TOML: one `key = value` per line. To turn shunt off for a session, set `SHUNT_OFF=1`.
 
-### Why 16k tokens
+### Why 6k tokens
 
-A hand-off saves money from about 2k tokens, so cost doesn't set the threshold. The risk is a double read: the reader summarizes a file, and the main model reads it anyway because it needs the exact text to edit it. In one developer's month of sessions, about half the files read whole at 2k–16k tokens were edited afterwards, and only 1 of the 8 above 16k was.
+A hand-off saves money from about 2k tokens, so cost doesn't set the threshold. The risk is a double read: the reader summarizes a file, and the main model reads it anyway because it needs the exact text to edit it. In one developer's month of sessions, 43–62% of the files read whole at 2k–8k tokens were edited afterwards.
 
-In that sample, 43–62% of whole reads between 2k and 16k tokens were followed
-by an edit. The 16k gate would have applied to just 8 of 91 reads. The sample
-is small, and dense repositories may do better with a lower threshold,
-which is why it's a setting.
+So the gate tells the two cases apart instead of avoiding them with a high threshold:
+
+- A tracked file with uncommitted changes is being edited, and passes.
+- The skill tells the main model to decide before a large read: to edit, read the section, or the whole file with a limit; to explore, ask the reader. Any read with a limit passes the gate.
+- The denial says the same, with the file's line count, so a model that does need the exact text gets it with one more call.
+
+6k tokens is about 300 to 375 lines of code; Spotify's shunt draws its line at 350 lines. Prose and logs are denser: 6k tokens is about 200 to 250 lines of them. Raise `read_min_tokens` if denials cost you more round trips than the reads they save.
 
 The estimate is `bytes × 2 / 5`, based on about 2.5 characters per token in
 observed tool output; it is not a tokenizer or a line-count limit.
@@ -171,8 +176,7 @@ observed tool output; it is not a tokenizer or a line-count limit.
 ## Measurements and limits
 
 The metric is **cost per completed task at equal quality**, not tokens per
-request. These small historical samples are not a guarantee of savings.
-The Opus results predate the reader-only design and current routing text.
+request. These samples are not a guarantee of savings.
 
 ### Session profile
 
@@ -187,30 +191,47 @@ calls from one developer, 2026-10-28 to 2026-11-27; 97% of cost was on Opus
 | Cache reads | 32% |
 
 Tool results accounted for about 32% of cost across those categories. Gating
-file reads alone could shift only about 2% of the total bill; long command
-output is a larger opportunity, but needs deliberate file redirection.
+file reads alone could shift only about 2% of the total bill. Long command
+output is a larger opportunity, but Claude Code already caps most of it: it
+moves successful output over about 30,000 characters to a file, and cuts a
+failing command's output to about 10,000. The output hook covers successful
+output of 6k to 12k tokens, roughly 2% of a monthly bill.
 This was human-paced work, not an autonomous large-repository workload.
 
-### Historical Claude Code benchmark
+### Claude Code benchmark
 
-Opus 5.5, three runs per arm, with and without Shunt, on the deterministic
-fixture repository. A judge model graded answers; the benchmark cost $4.88.
+Opus 5.5 as the main model, three runs per arm, with and without Shunt, on the
+deterministic fixture repository, run on 2026-12-01 with `tests/bench/run opus`.
+A judge model graded the answers; the run cost $7.08.
 
-| Task | Cost saving | Reader handoffs |
-| --- | ---: | --- |
-| Summarize a 21k-token document | 66% | 3/3 |
-| Explain every source file | 48% | 3/3 |
-| Overview of a 56 KB module | 24% | 1/3 |
-| Diagnose a 94 KB failing test log | -7% | 0/3 |
-| Small-file lookup | -9% | 0/3, as intended |
-| **All five** | **36%**, $0.63 vs $0.99 | |
+| Task | Without | With | Cost saving | Reader handoffs |
+| --- | ---: | ---: | ---: | --- |
+| Summarize a 24k-token document | $0.28 | $0.09 | 66% | 3/3 |
+| Explain every source file | $0.28 | $0.15 | 45% | 1/3 |
+| Overview of a 22k-token module | $0.26 | $0.15 | 41% | 3/3 |
+| Diagnose a 38k-token failing test log | $0.08 | $0.08 | 0% | 0/3 |
+| Debug failing tests | $0.13 | $0.14 | -3% | 0/3, as intended |
+| Small-file lookup | $0.05 | $0.05 | -4% | 0/3, as intended |
+| Lookup across three small files | $0.06 | $0.06 | -4% | 0/3, as intended |
+| **All seven** | **$1.13** | **$0.72** | **36%** | |
 
-Judge-rated quality was equal overall. Four negative tasks (one-line fix,
-rename, exact section edit, small-file lookup) avoided delegation in 12/12
-runs. Some savings came from the gate causing targeted reads, not delegation.
-Descriptions add fixed context overhead even when the reader is unused.
-With Haiku as the main model, no savings were observed. The former writer
-was selected in 0/3 positive trials and has been removed.
+Every answer in both arms passed the judge, so quality was equal. The tour
+of every source file saved 45% with one handoff in three runs: the gate made
+the main model read selectively. The small and debugging tasks cost a few
+percent more, for the skill's description in the context. An earlier run
+before the lower threshold and the output hook gave 34%, within the noise of
+three runs.
+
+What this doesn't measure:
+
+- **The 6k threshold.** The fixture has no files between 6k and 16k tokens.
+- **The output hook.** `claude plugin eval` runs a case with Bash only under
+  `--allow-tools Bash`, and only where its Bash sandbox can start. The hook
+  has hook tests, but no live or benchmark result yet.
+- **Long sessions.** A fixture task is one prompt; in a long session, every
+  later turn pays again for what a read put into the context.
+
+With Haiku as the main model, an earlier run saw no savings.
 
 ### Compatibility and release checks
 
@@ -284,11 +305,12 @@ shunt-explorer/
 ├── skills/
 │   └── shunt/SKILL.md # when to hand off, how, and the pattern for long output
 ├── hooks/
-│   ├── hooks.json           # registers the two hooks with Claude Code
+│   ├── hooks.json           # registers the hooks with Claude Code
 │   ├── gate-core            # the read gate's decision, shared by the three gates below
 │   ├── gate-claude.sh       # Claude Code's PreToolUse on Read, Bash, Agent: the gate and agent models
 │   ├── gate-copilot.sh      # Copilot's preToolUse on view and bash
 │   ├── gate-antigravity.sh  # Antigravity's PreToolUse on view_file and run_command
+│   ├── output-claude.sh     # Claude Code's PostToolUse on Bash: saves long output to .shunt/
 │   ├── pause-guard.sh       # Claude Code's UserPromptSubmit: the warning before an expensive resume
 │   └── config               # sourced by the hooks: reads shunt.toml and yours
 ├── shunt.toml               # the defaults, documented
@@ -313,7 +335,7 @@ The Claude Code files are the source of truth. After changing an agent, the skil
 
 ## How hooks, tests and evals are used
 
-- **Hooks** are part of the plugin. Claude Code runs them as shell commands at fixed events, as `hooks/hooks.json` says: `gate-claude.sh` before every Read, Bash and Agent call, and `pause-guard.sh` when you send a prompt. Each gets the event as JSON on stdin and answers with JSON on stdout, or with nothing to stay out of the way. You don't run them yourself.
+- **Hooks** are part of the plugin. Claude Code runs them as shell commands at fixed events, as `hooks/hooks.json` says: `gate-claude.sh` before every Read, Bash and Agent call, `output-claude.sh` after every Bash call, and `pause-guard.sh` when you send a prompt. Each gets the event as JSON on stdin and answers with JSON on stdout, or with nothing to stay out of the way. You don't run them yourself.
 - **Tests** are for working on the plugin, and Claude Code never loads them. `tests/hooks/run` feeds the hooks fixed JSON inputs and checks their decisions, with and without `jq`; it's free and takes seconds, so run it after every change. `tests/live/run` checks the whole flow in real headless sessions: the gate's denial, the reader on its model, a model from your settings, and the pause guard. It costs money, so run it before a release or after a Claude Code update. Run it outside Claude Code's sandbox.
 - **Evals** measure behaviour rather than check it: does the main model hand off when it should, and not when it shouldn't, and what does that save? `claude plugin eval` runs each case in `evals/` several times, with shunt and without it, and grades each run. Positive cases cover a large document summary, a large module overview, extracting failures from a large log, and a broad repository overview. Negative cases cover a one-line fix, a rename, a small file, an exact section edit, tests from a pattern, a lookup across small files, and debugging a known failure. A routing grader checks whether the main model called the reader; it counts only in the run with shunt. Another grader checks the answer or the changed files, in both runs. Cases tagged `reads` only read; cases tagged `edits` also change files.
 - **The benchmark**, `tests/bench/run`, runs the `reads` cases with and without shunt for each main model you name, and prints the mean cost and quality score of each case. Cost varies with the model, cases and run count. `tests/bench/copilot` runs the same prompts in Copilot CLI and prints AI credits, without grading the answers.

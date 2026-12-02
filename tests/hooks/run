@@ -11,9 +11,9 @@ fail=0
 
 # A PATH without jq: links to only the tools the hooks use.
 mkdir "$t/bin"
-for c in sh cat sed grep wc head tail tr awk mkdir dirname; do ln -s "$(command -v $c)" "$t/bin/$c"; done
+for c in sh cat sed grep wc head tail tr awk mkdir dirname basename git date; do ln -s "$(command -v $c)" "$t/bin/$c"; done
 
-# Fixtures: 50 KB of text is about 20k tokens, over the 16k default.
+# Fixtures: 50 KB of text is about 20k tokens, over the 6k default.
 mkdir "$t/repo"
 awk 'BEGIN { for (i = 0; i < 1250; i++) print "line " i " of a large text file, forty b" }' >"$t/repo/big.txt"
 printf 'small\n' >"$t/repo/small.txt"
@@ -22,13 +22,20 @@ cp "$t/repo/big.txt" "$t/repo/big\"q.txt"
 cp "$t/repo/big.txt" "$t/repo/big file.txt"
 cp "$t/repo/big.txt" "$t/repo/win\\big.txt" # a backslash, as in a Windows path
 tr -d '\n' <"$t/repo/big.txt" >"$t/repo/min.js" # minified: one long line
-head -c 25000 "$t/repo/big.txt" >"$t/repo/half1.txt"
+head -c 8000 "$t/repo/big.txt" >"$t/repo/half1.txt" # 3200 tokens; two make 6400
 cp "$t/repo/half1.txt" "$t/repo/half2.txt"
 head -c 2500 "$t/repo/big.txt" >"$t/repo/edge.txt" # 1000 tokens
 head -c 2497 "$t/repo/big.txt" >"$t/repo/under.txt" # 998 tokens
 : >"$t/repo/empty.txt"
 ln -s big.txt "$t/repo/link.txt"
 ln -s nowhere.txt "$t/repo/dangling.txt"
+# A git repository: one committed file left as it is, one changed since.
+mkdir "$t/git"
+cp "$t/repo/big.txt" "$t/git/kept.txt"
+cp "$t/repo/big.txt" "$t/git/changed.txt"
+git -C "$t/git" init -q && git -C "$t/git" add . &&
+  git -C "$t/git" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm fixture
+printf 'one more line\n' >>"$t/git/changed.txt"
 
 conf() { # NAME, lines of TOML -> a config file for SHUNT_CONFIG
   printf '%s\n' "$2" >"$t/$1.toml"
@@ -49,6 +56,7 @@ check() { # name, hook, expected, json, [env assignments...]
     *'"permissionDecision":"allow"'*) got=allow ;;
     *'"decision":"block"'*) got=block ;;
     *'"decision":"deny"'*) got=deny ;; # Antigravity
+    *'"updatedToolOutput"'*) got=replace ;;
     *) got="other: $out" ;;
     esac
     # The one allow is the Agent branch's: an allow skips the user's permission prompt.
@@ -135,6 +143,12 @@ check "backslash in path (Windows)" gate-claude.sh deny-jq "$(r "$t/repo/win\\\\
 check "cat of two files, large together" gate-claude.sh deny "$(b 'cat half1.txt half2.txt')"
 check "cat of one of them" gate-claude.sh none "$(b 'cat half1.txt')"
 
+# An edit needs the exact text: a file with uncommitted changes passes.
+check "read a committed file" gate-claude.sh deny "$(r "$t/git/kept.txt")"
+check "read a file with uncommitted changes" gate-claude.sh none "$(r "$t/git/changed.txt")"
+check "read a large untracked file" gate-claude.sh deny "$(r "$t/repo/big.txt")" # $t/repo is no repository
+check "cat a file with uncommitted changes" gate-claude.sh none "$(b "cat $t/git/changed.txt")"
+
 # Settings
 check "threshold raised" gate-claude.sh none "$(r "$t/repo/big.txt")" "$(conf c1 'read_min_tokens = 30000  # comment')"
 check "gate off" gate-claude.sh none "$(r "$t/repo/big.txt")" "$(conf c2 'gate = false')"
@@ -145,7 +159,7 @@ read_min_tokens = 30000')"
 check "env section wins over the top" gate-claude.sh none "$(r "$t/repo/big.txt")" "$(conf c5 'read_min_tokens = 16000
 [env.claude-code]
 read_min_tokens = 30000')"
-check "threshold lowered" gate-claude.sh deny "$(r "$t/repo/half1.txt")" "$(conf c6 'read_min_tokens = 5000')"
+check "threshold lowered" gate-claude.sh deny "$(r "$t/repo/half1.txt")" "$(conf c6 'read_min_tokens = 1000')"
 check "threshold not a number" gate-claude.sh deny "$(r "$t/repo/big.txt")" "$(conf c7 'read_min_tokens = "abc"')"
 check "exactly at the threshold" gate-claude.sh deny "$(r "$t/repo/edge.txt")" "$(conf c8 'read_min_tokens = 1000')"
 check "just under the threshold" gate-claude.sh none "$(r "$t/repo/under.txt")" "$(conf c8 'read_min_tokens = 1000')"
@@ -194,6 +208,24 @@ check "someone else's agent" gate-claude.sh none "$(a Explore)" "$(conf m4 '[env
 reader_model = "sonnet"')"
 check "another plugin's reader is not overridden" gate-claude.sh none "$(a other-plugin:reader)" "$(conf m4 '[env.claude-code]
 reader_model = "sonnet"')"
+
+# Output hook: a Bash result whose stdout is $1, in session $2's main thread or not.
+o() {
+  jq -n -c --rawfile out "$1" --arg cwd "$t/repo" --arg agent "${2:-}" '{session_id: "s1", cwd: $cwd,
+    hook_event_name: "PostToolUse", tool_name: "Bash", tool_use_id: "toolu_01abc", tool_input: {command: "x"},
+    tool_response: {stdout: $out, stderr: "warn", interrupted: false, isImage: false}} + (if $agent == "" then {} else {agent_id: $agent} end)'
+}
+check "long output" output-claude.sh replace-jq "$(o "$t/repo/big.txt")"
+printf '%s' "$jq_out" | jq -e '.hookSpecificOutput.updatedToolOutput | (.stdout | startswith("shunt:") and test("line 1249 of")) and (.stdout | test("line 1100 of") | not) and .stderr == "warn" and .interrupted == false' >/dev/null ||
+  { echo "FAIL long output: wrong replacement: $jq_out"; fail=1; }
+{ head -n 1250 "$t/repo/.shunt/out-toolu_01abc.log" | cmp -s - "$t/repo/big.txt" && grep -qx warn "$t/repo/.shunt/out-toolu_01abc.log" && grep -qx '\*' "$t/repo/.shunt/.gitignore"; } ||
+  { echo "FAIL long output: not saved whole to .shunt/"; fail=1; }
+check "short output" output-claude.sh none "$(o "$t/repo/small.txt")"
+check "subagent's long output" output-claude.sh none "$(o "$t/repo/big.txt" a1)"
+check "output gate off" output-claude.sh none "$(o "$t/repo/big.txt")" "$(conf o1 'output_gate = false')"
+check "output threshold raised" output-claude.sh none "$(o "$t/repo/big.txt")" "$(conf o2 'read_min_tokens = 30000')"
+check "failed call, a string" output-claude.sh none '{"tool_name":"Bash","tool_response":"Exit code 1"}'
+check "other tool's output" output-claude.sh none '{"tool_name":"Read","tool_response":{"stdout":"x"}}'
 
 # The reader file must say what shunt.toml's default says.
 want=$(SHUNT_CONFIG=/nonexistent sh -c '. "$(dirname "$0")/config"; shunt_default reader_model' "$root/hooks/gate-claude.sh")

@@ -9,7 +9,7 @@ A multi-harness plugin that hands bulk reading to a cheaper model. README.md hol
 - `scripts/build-harnesses.sh`: writes the Copilot and Antigravity copies from the Claude Code files, which are the source of truth; `tests/hooks/run` fails while a copy is out of date.
 - `agents/reader.md`: the cheap read-only subagent (`shunt:reader`).
 - `skills/shunt/SKILL.md`: when to hand off and how, and the pattern for long command output.
-- `hooks/`: `gate-core` holds the read gate's decision; `gate-claude.sh` (Claude Code), `gate-copilot.sh` and `gate-antigravity.sh` each read their harness's hook input, call it, and answer in their harness's format. `pause-guard.sh` is Claude Code's UserPromptSubmit hook. `hooks.json` registers Claude Code's two hooks. The hooks source `config` for the settings.
+- `hooks/`: `gate-core` holds the read gate's decision; `gate-claude.sh` (Claude Code), `gate-copilot.sh` and `gate-antigravity.sh` each read their harness's hook input, call it, and answer in their harness's format. `output-claude.sh` is Claude Code's PostToolUse hook, which saves long command output to `.shunt/`, and `pause-guard.sh` its UserPromptSubmit hook. `hooks.json` registers Claude Code's three hooks. The hooks source `config` for the settings.
 - `shunt.toml`: the defaults, documented. Users override keys in `~/.claude/shunt.toml` or `$SHUNT_CONFIG`.
 - `tests/hooks/run`: hook tests, free, no model. `tests/live/run`: the whole flow in real sessions, paid.
 - `tests/fixture/build`: builds the fixture repository that the live checks, the evals and the benchmark work in. It is deterministic; change a fixture here, not in a case.
@@ -21,7 +21,7 @@ A multi-harness plugin that hands bulk reading to a cheaper model. README.md hol
 
 - The plugin works on a bare harness: no other plugins, no CLAUDE.md, no settings are assumed present alongside. Don't depend on anything else being installed.
 - Harness details (input fields, tool names, output format, wording) stay in that harness's gate script; the decision stays in `gate-core`. Each gate script sets `SHUNT_HARNESS`, which picks its `[env.<harness>]` settings.
-- Hooks deny or block, or print nothing and exit 0. The one `allow` is the gate's Agent branch, which changes the model of a call to shunt's own agents; never add another, since an `allow` skips the user's permission prompt.
+- Hooks deny or block, or print nothing and exit 0. The output hook is the one that replaces a result, and only after the command has run. The one `allow` is the gate's Agent branch, which changes the model of a call to shunt's own agents; never add another, since an `allow` skips the user's permission prompt.
 - A hook that hits anything unexpected makes no decision.
 - The gate only watches the main conversation; subagent calls (with an `agent_id`) pass.
 - A new setting goes into `shunt.toml` with a comment, is read with `shunt_get`, and gets a case in `tests/hooks/run`. The reader file's `model:` must match `shunt.toml`'s `[env.claude-code]` default; the tests check it.
@@ -33,7 +33,7 @@ A multi-harness plugin that hands bulk reading to a cheaper model. README.md hol
 
 ```sh
 sh tests/hooks/run                  # hook tests, with and without jq
-shellcheck -x -s sh hooks/gate*.sh hooks/gate-core hooks/pause-guard.sh hooks/config tests/*/run tests/bench/copilot tests/fixture/build scripts/build-harnesses.sh
+shellcheck -x -s sh hooks/gate*.sh hooks/output-claude.sh hooks/gate-core hooks/pause-guard.sh hooks/config tests/*/run tests/bench/copilot tests/fixture/build scripts/build-harnesses.sh
 claude plugin validate .            # manifests, agents, skill
 scripts/profile-sessions.py --selftest
 sh tests/live/run                   # paid; outside Claude Code's sandbox

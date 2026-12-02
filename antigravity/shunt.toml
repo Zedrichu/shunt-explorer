@@ -9,9 +9,13 @@
 
 # The read gate stops a whole read of a text file over this many tokens and
 # points the main model to shunt:reader. It is about 2.5 characters a token,
-# so 16000 is about 40 KB, or 1,000 lines of code.
-read_min_tokens = 16000
+# so 6000 is about 15 KB or ~350 lines of code. A file with uncommitted changes
+passes: it is being edited.
+read_min_tokens = 6000
 gate = true
+# Claude Code only: a command's output over read_min_tokens is saved to
+# .shunt/, and the main model sees its last lines and the file's path.
+output_gate = true
 
 # The pause guard warns once when you resume a session after this many
 # minutes, if its context is at least this many tokens.

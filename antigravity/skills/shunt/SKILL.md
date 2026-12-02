@@ -7,6 +7,13 @@ description: Keeps bulk reading and long command output out of this session's co
 
 Bulk evidence stays in the cheap reader's context (the `shunt:reader` agent); only its cited answer enters yours.
 
+## Decide first: edit or explore
+
+Before reading a file of more than about 300 lines, or output of more than a screen, decide what you need it for.
+
+- **You will edit it next, or debug from its exact text**: read the part you need yourself, with offset and limit or with grep. A limit of the file's line count reads it whole.
+- **You are exploring** (what it does, where something is, a summary, facts from it): ask the reader. A cited summary is enough, and you can read the cited lines later if you do edit.
+
 ## When to hand off
 
 - A question about files you won't edit in this step: what a module does, where something is handled, an API surface, a config.
@@ -32,7 +39,9 @@ Use the cited answer without rereading the same scope. If it is incomplete, ask 
 
 ## Long command output
 
-Save expected long output to a file:
+In Claude Code, a command's output over about 6k tokens is saved to `.shunt/` automatically, and you see its last lines and the file's path. Ask the reader about that file for a summary or extraction; grep it or read lines from it to debug.
+
+A failing command's output isn't saved, and other harnesses don't save it. Save expected long output to a file yourself:
 
 ```sh
 mkdir -p .shunt && printf '*\n' > .shunt/.gitignore

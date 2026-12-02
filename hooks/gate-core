@@ -21,7 +21,7 @@ shunt_gate() {
   dir=$1 kind=$2 target=$3 reader=$4 how=$5
   [ "$(shunt_get gate)" = false ] && return 0
   min=$(shunt_get read_min_tokens)
-  case $min in '' | *[!0-9]*) min=16000 ;; esac
+  case $min in '' | *[!0-9]*) min=6000 ;; esac
   if [ -n "$dir" ]; then cd "$dir" 2>/dev/null || return 0; fi
 
   if [ "$kind" = read ]; then
@@ -39,15 +39,28 @@ shunt_gate() {
     how="read only the part you need with grep, head, tail or sed -n"
   fi
 
-  bytes=0
+  bytes=0 lines=0
   for f in "$@"; do
     case $f in -*) continue ;; esac
     [ -f "$f" ] || continue
     grep -Iq . "$f" 2>/dev/null || continue # binary or empty: a byte count says nothing about tokens
-    bytes=$((bytes + $(wc -c <"$f")))
+    bytes=$((bytes + $(wc -c <"$f"))) lines=$((lines + $(wc -l <"$f")))
   done
   tokens=$((bytes * 2 / 5)) # about 2.5 characters per token
   [ "$tokens" -ge "$min" ] || return 0
-  printf 'shunt: that is about %sk tokens. For a bulk summary or factual extraction, ask %s a bounded question. For debugging, edits or small lookups, %s.' \
-    "$((tokens / 1000))" "$reader" "$how"
+
+  # A tracked file with uncommitted changes is one being edited, and an edit
+  # needs the exact text: let it through. Outside a repository git status
+  # fails and prints nothing; an untracked file prints "??".
+  if command -v git >/dev/null 2>&1; then
+    for f in "$@"; do
+      [ -f "$f" ] || continue
+      case $(cd "$(dirname "$f")" && git status --porcelain -- "$(basename "$f")" 2>/dev/null) in
+      '' | '??'*) ;;
+      *) return 0 ;;
+      esac
+    done
+  fi
+  printf 'shunt: that is about %sk tokens, %s lines. To explore it (a summary, an overview, or facts from it), ask %s a bounded question and use its cited answer. To edit it next or debug it, %s.' \
+    "$((tokens / 1000))" "$lines" "$reader" "$how"
 }
