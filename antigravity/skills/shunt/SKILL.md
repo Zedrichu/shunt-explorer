@@ -1,6 +1,6 @@
 ---
 name: shunt
-description: Keeps bulk reading and long command output out of this session's context by handing them to the cheap shunt:reader agent. Use for bulk summaries of documents or factual extraction from large files, logs, command outputs or broad file sets. Not for small lookups, debugging, further edits or code generation.
+description: Hands read-only questions to the cheap shunt:reader agent, so this session's context sees only a cited answer. Use when answering means searching and bulk-reading code or text you won't edit next, such as how something works, where it is handled, a flow traced across files or packages, or summaries of large files, logs and command output. Not for small lookups, debugging, future edits or code generation.
 ---
 
 # Shunt
@@ -16,8 +16,8 @@ Before reading a file of more than about 300 lines, or output of more than a scr
 
 ## When to hand off
 
-- A question about files you won't edit in this step: what a module does, where something is handled, an API surface, a config.
-- A question across three or more files, or a directory.
+- A question about files you won't edit in this step: how something works, what a module does, where something is handled, an API surface, a config.
+- A flow traced across three or more files, packages or a directory. If you expect more than a few searches and reads to answer, hand it off before you start.
 - Logs, test and build output, diffs and pull requests too long to read whole.
 - A new file that is mostly predictable from an existing one: tests following an existing test, DTOs, config, docstrings, stubs.
 
