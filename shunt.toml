@@ -7,8 +7,14 @@
 # uncommitted changes pass.
 read_min_tokens = 6000
 gate = true
-# Claude Code: save a successful command's output over read_min_tokens to .shunt/.
+# Claude Code: save a successful command's long output to .shunt/ and show its
+# last 30 lines. A build or test log (pytest, mvn, npm test...) has its result at
+# the end, so it is cut from log_min_tokens; a command the hook doesn't know is
+# cut from output_min_tokens. Reads (cat, sed, grep, git diff...) are never cut:
+# their output is the answer.
 output_gate = true
+output_min_tokens = 6000
+log_min_tokens = 3000
 # Claude Code: after this many searches and reads in a row with no edit or
 # hand-off, suggest the reader once. 0 turns it off.
 nudge_after = 4

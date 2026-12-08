@@ -48,7 +48,7 @@ These need no plugin. The shares are from the session profile below.
 | Cache writes | 49%, including 22% rewriting context after long pauses |
 | Cache reads | 32% |
 
-Tool results were about 32% of the cost. Gating file reads could shift about 2% of the bill. Claude Code already caps most command output: it moves successful output over about 30,000 characters to a file, and cuts a failing command's output to about 10,000 ([tools reference](https://code.claude.com/docs/en/tools-reference#output-limits)). The output hook covers successful output of 6k to 12k tokens, about another 2% ([why not lower](#why-6k-tokens-for-command-output-too)).
+Tool results were about 32% of the cost. Gating file reads could shift about 2% of the bill. Claude Code already caps most command output: it moves successful output over about 30,000 characters to a file, and cuts a failing command's output to about 10,000 ([tools reference](https://code.claude.com/docs/en/tools-reference#output-limits)). The output hook covers successful output of 6k to 12k tokens, about another 2%, and build and test logs from 3k ([why](#command-output-logs-and-reads)).
 
 ## Benchmark
 
@@ -88,9 +88,11 @@ A hand-off pays from about 2k tokens, so cost doesn't set the threshold; double 
 
 6k tokens is about 300 to 375 lines of code (16 to 20 tokens a line, measured here and in the fixture), near Spotify's shunt's 350 lines; prose and logs are denser, at 200 to 250 lines. The estimate is `bytes × 2 / 5`, from about 2.5 characters per token in observed tool output. Raise `read_min_tokens` if denials cost more round trips than the reads they save.
 
-## Why 6k tokens for command output too
+## Command output: logs and reads
 
-The output hook shows the last 30 lines, which suits logs whose result is at the end: builds, test runs, installs. Most output below 6k is not like that. In a profile of 90 days to 2026-12-08 (eval runs included), 95 successful main-thread commands printed 2.5k to 6k tokens, and 4 were builds or test runs; the rest were file prints (`sed -n`, `cat`, `head`), searches and `git show`, `diff` and `log`, where the output is the answer. Cutting those to their tail makes the model read the saved file back, an extra call on top of the output. Lower `output_min_tokens` only if your long output is mostly logs. The hook also leaves output alone when its last 30 lines would be half of it or more.
+The output hook shows the last 30 lines, which suits logs whose result is at the end: builds, test runs, installs. Most output is not like that. In a profile of 90 days to 2026-12-08 (eval runs included), 95 successful main-thread commands printed 2.5k to 6k tokens, and 4 were builds or test runs; the rest were file prints (`sed -n`, `cat`, `head`), searches and `git show`, `diff` and `log`, where the output is the answer. Of the 20 that printed 6k to 12k, 13 were file prints. Cutting those to their tail makes the model read the saved file back, an extra call on top of the output.
+
+So the hook judges the command by its last part after `cd … &&`, any `VAR=value` prefix, its path and `python -m`. A build or test (`pytest`, `mvn`, `gradle`, `make`, `npm test`, `cargo build`, `dotnet test` and the like) is cut from `log_min_tokens`, 2.5k: its last lines and a note are about 1k tokens. A read (`cat`, `sed`, `grep`, `rg`, `find`, `jq`, `gh`, `git diff`, `show`, `log`) is never cut. A command it doesn't know, or one piped into a filter, is cut from `output_min_tokens`, 6k. It leaves output alone when its last 30 lines would be half of it or more. In that profile the log threshold would have changed 4 outputs, so the saving depends on how much your sessions build and test.
 
 ## Prices
 

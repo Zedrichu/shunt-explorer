@@ -11,7 +11,7 @@ What it saves, and the measurements behind it: [COSTS.md](COSTS.md).
 | `shunt:reader` agent | all | Reads files, a directory, a log or a diff on a cheap model and answers one question with citations. It has no write or shell tools. |
 | `shunt` skill | all | Tells the main model when to hand off, when not, and how. |
 | Read gate | all | Denies a whole read of a text file over about 6k tokens (~350 lines of code) with `Read` or a plain `cat`, `bat`, `less` or `more`, and a `head` or `tail` that would print that much. The denial points to the reader for exploring, or to a ranged read for editing. Ranged reads, files with uncommitted changes and subagents' reads pass. |
-| Output hook | Claude Code | Saves a successful command's output of 6k to 12k tokens to `.shunt/`, and shows the model its last 30 lines and the file's path. Claude Code already moves longer output to a file. |
+| Output hook | Claude Code | Saves a successful build or test log from 3k tokens, or other command output from 6k, to `.shunt/`, and shows the model its last 30 lines and the file's path. Reads such as `cat`, `sed`, `grep` and `git diff` are never cut. Claude Code already moves output over 12k tokens to a file. |
 | Nudge | Claude Code | After 4 searches and reads in a row with no edit or hand-off, suggests the reader once. It never denies. |
 | Pause guard | Claude Code | After an hour's pause in a session of over 50k tokens, stops your next prompt once and says what resuming costs. Send it again to go on. |
 

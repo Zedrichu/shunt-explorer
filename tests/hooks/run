@@ -219,10 +219,11 @@ reader_model = "sonnet"')"
 check "another plugin's reader is not overridden" gate-claude.sh none "$(a other-plugin:reader)" "$(conf m4 '[env.claude-code]
 reader_model = "sonnet"')"
 
-# Output hook: a Bash result whose stdout is $1, in session $2's main thread or not.
+# Output hook: a Bash result whose stdout is $1, in session $2's main thread or
+# not, from command $3.
 o() {
-  jq -n -c --rawfile out "$1" --arg cwd "$t/repo" --arg agent "${2:-}" '{session_id: "s1", cwd: $cwd,
-    hook_event_name: "PostToolUse", tool_name: "Bash", tool_use_id: "toolu_01abc", tool_input: {command: "x"},
+  jq -n -c --rawfile out "$1" --arg cwd "$t/repo" --arg agent "${2:-}" --arg cmd "${3:-x}" '{session_id: "s1", cwd: $cwd,
+    hook_event_name: "PostToolUse", tool_name: "Bash", tool_use_id: "toolu_01abc", tool_input: {command: $cmd},
     tool_response: {stdout: $out, stderr: "warn", interrupted: false, isImage: false}} + (if $agent == "" then {} else {agent_id: $agent} end)'
 }
 check "long output" output-claude.sh replace-jq "$(o "$t/repo/big.txt")"
@@ -233,7 +234,22 @@ printf '%s' "$jq_out" | jq -e '.hookSpecificOutput.updatedToolOutput | (.stdout 
 check "short output" output-claude.sh none "$(o "$t/repo/small.txt")"
 check "subagent's long output" output-claude.sh none "$(o "$t/repo/big.txt" a1)"
 check "output gate off" output-claude.sh none "$(o "$t/repo/big.txt")" "$(conf o1 'output_gate = false')"
-check "output threshold raised" output-claude.sh none "$(o "$t/repo/big.txt")" "$(conf o2 'read_min_tokens = 30000')"
+check "output threshold raised" output-claude.sh none "$(o "$t/repo/big.txt")" "$(conf o2 'output_min_tokens = 30000')"
+check "read threshold leaves output alone" output-claude.sh replace-jq "$(o "$t/repo/big.txt")" "$(conf o3 'read_min_tokens = 30000')"
+check "output threshold not a number" output-claude.sh replace-jq "$(o "$t/repo/big.txt")" "$(conf o4 'output_min_tokens = "abc"')"
+check "3k-token output" output-claude.sh none "$(o "$t/repo/half1.txt")"
+check "3k-token output, threshold lowered" output-claude.sh replace-jq "$(o "$t/repo/half1.txt")" "$(conf o5 'output_min_tokens = 2500')"
+check "one long line: its tail is all of it" output-claude.sh none "$(o "$t/repo/min.js")"
+check "3k-token build log" output-claude.sh replace-jq "$(o "$t/repo/half1.txt" '' 'mvn -q test')"
+check "3k-token test log after cd" output-claude.sh replace-jq "$(o "$t/repo/half1.txt" '' 'cd app && npm test 2>&1')"
+check "3k-token log, env prefix and path" output-claude.sh replace-jq "$(o "$t/repo/half1.txt" '' 'CI=1 ./gradlew test')"
+check "3k-token log, python -m" output-claude.sh replace-jq "$(o "$t/repo/half1.txt" '' 'python3 -m pytest tests')"
+check "3k-token npm ls is no log" output-claude.sh none "$(o "$t/repo/half1.txt" '' 'npm ls')"
+check "3k-token piped build" output-claude.sh none "$(o "$t/repo/half1.txt" '' 'mvn test | grep ERROR')"
+check "log threshold raised" output-claude.sh none "$(o "$t/repo/half1.txt" '' 'mvn test')" "$(conf o6 'log_min_tokens = 6000')"
+check "20k-token file print" output-claude.sh none "$(o "$t/repo/big.txt" '' 'sed -n 1,2000p big.txt')"
+check "20k-token git diff" output-claude.sh none "$(o "$t/repo/big.txt" '' 'git diff HEAD~3')"
+check "20k-token grep after cd" output-claude.sh none "$(o "$t/repo/big.txt" '' 'cd src && grep -rn foo .')"
 check "failed call, a string" output-claude.sh none '{"tool_name":"Bash","tool_response":"Exit code 1"}'
 check "other tool's output" output-claude.sh none '{"tool_name":"Read","tool_response":{"stdout":"x"}}'
 

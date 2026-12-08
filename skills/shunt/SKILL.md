@@ -41,7 +41,7 @@ Use the cited answer without rereading the same scope. If it is incomplete, ask 
 
 Run commands in their quiet form: tests that report only failures, quiet builds, one-line logs and short status. Filter output you need only part of.
 
-In Claude Code, a command's output over about 6k tokens is saved to `.shunt/` automatically, and you see its last lines and the file's path. Ask the reader about that file for a summary or extraction; grep it or read lines from it to debug.
+In Claude Code, a build or test log over about 3k tokens, or other command output over about 6k, is saved to `.shunt/` automatically, and you see its last lines and the file's path. Ask the reader about that file for a summary or extraction; grep it or read lines from it to debug.
 
 A failing command's output isn't saved, and other harnesses don't save it. Save expected long output to a file yourself:
 
