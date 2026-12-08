@@ -13,6 +13,15 @@ These need no plugin. The shares are from the session profile below.
 - **Compact or clear before a long break.** The prompt cache lasts an hour. After that, your next prompt writes the whole context to the cache again: 22% of that bill. Run `/compact` before you leave, or `/clear` when you come back to a new task. Shunt's pause guard reminds you.
 - **Use Sonnet for routine work.** Sonnet 5.5 costs half of Opus 5.5 on every token.
 - **Lower the effort** when a task doesn't need deep thinking. Thinking is billed as output.
+- **Ask for quiet commands.** Command output stays in the context for every later turn, and most of it is short. Add this to your `CLAUDE.md`; shunt doesn't edit it for you.
+
+  ```markdown
+  ## Command output
+  Run commands in their quiet form, and filter output you need only part of:
+  tests that report only failures (`pytest -q`, `npm test --silent`), quiet builds
+  (`mvn -q`, `gradle -q`, `cargo build -q`, `dotnet build -v q`), `git log --oneline -n 20`,
+  `git status --short` and `git diff --stat` before a full diff.
+  ```
 - **Run Explore on Haiku.** Claude Code's built-in Explore agent runs on your main model. To run it on Haiku in every project, save this as `~/.claude/agents/Explore.md`; shunt doesn't change your setup for you.
 
   ```markdown
@@ -39,7 +48,7 @@ These need no plugin. The shares are from the session profile below.
 | Cache writes | 49%, including 22% rewriting context after long pauses |
 | Cache reads | 32% |
 
-Tool results were about 32% of the cost. Gating file reads could shift about 2% of the bill. Claude Code already caps most command output: it moves successful output over about 30,000 characters to a file, and cuts a failing command's output to about 10,000 ([tools reference](https://code.claude.com/docs/en/tools-reference#output-limits)). The output hook covers successful output of 6k to 12k tokens, about another 2%.
+Tool results were about 32% of the cost. Gating file reads could shift about 2% of the bill. Claude Code already caps most command output: it moves successful output over about 30,000 characters to a file, and cuts a failing command's output to about 10,000 ([tools reference](https://code.claude.com/docs/en/tools-reference#output-limits)). The output hook covers successful output of 6k to 12k tokens, about another 2% ([why not lower](#why-6k-tokens-for-command-output-too)).
 
 ## Benchmark
 
@@ -78,6 +87,10 @@ All 110 answers with the new descriptions passed the judge; in the first compari
 A hand-off pays from about 2k tokens, so cost doesn't set the threshold; double reads do. In the session profile, 43–62% of the files read whole at 2k–8k tokens were edited afterwards. So the gate tells editing from exploring rather than avoiding both with a high threshold: a file with uncommitted changes passes, the skill has the main model decide before a large read, and the denial gives the line count so a whole read with a limit takes one more call.
 
 6k tokens is about 300 to 375 lines of code (16 to 20 tokens a line, measured here and in the fixture), near Spotify's shunt's 350 lines; prose and logs are denser, at 200 to 250 lines. The estimate is `bytes × 2 / 5`, from about 2.5 characters per token in observed tool output. Raise `read_min_tokens` if denials cost more round trips than the reads they save.
+
+## Why 6k tokens for command output too
+
+The output hook shows the last 30 lines, which suits logs whose result is at the end: builds, test runs, installs. Most output below 6k is not like that. In a profile of 90 days to 2026-12-08 (eval runs included), 95 successful main-thread commands printed 2.5k to 6k tokens, and 4 were builds or test runs; the rest were file prints (`sed -n`, `cat`, `head`), searches and `git show`, `diff` and `log`, where the output is the answer. Cutting those to their tail makes the model read the saved file back, an extra call on top of the output. Lower `output_min_tokens` only if your long output is mostly logs. The hook also leaves output alone when its last 30 lines would be half of it or more.
 
 ## Prices
 

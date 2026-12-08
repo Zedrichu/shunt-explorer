@@ -39,7 +39,7 @@ Use the cited answer without rereading the same scope. If it is incomplete, ask 
 
 ## Long command output
 
-Run commands in their quiet form: tests that report only failures, quiet builds, one-line logs and short status. Filter output you need only part of. Output you never see costs nothing.
+Run commands in their quiet form: tests that report only failures, quiet builds, one-line logs and short status. Filter output you need only part of.
 
 In Claude Code, a command's output over about 6k tokens is saved to `.shunt/` automatically, and you see its last lines and the file's path. Ask the reader about that file for a summary or extraction; grep it or read lines from it to debug.
 
