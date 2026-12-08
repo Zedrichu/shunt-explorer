@@ -1,6 +1,6 @@
 ---
 name: shunt
-description: Hands read-only questions to the cheap shunt:reader agent, so this session's context sees only a cited answer. Use when answering means searching and bulk-reading code or text you won't edit next, such as how something works, where it is handled, a flow traced across files or packages, or summaries of large files, logs and command output. Not for small lookups, debugging, future edits or code generation.
+description: Hands read-only questions to the cheap shunt:reader agent, so this session's context sees only a cited answer. Use when answering means searching and bulk-reading code or text you won't edit next, such as how something works, where it is handled, a flow traced across files or packages, or summaries of large files, logs, diffs and command output. Not for small lookups, debugging, future edits or code generation.
 ---
 
 # Shunt
