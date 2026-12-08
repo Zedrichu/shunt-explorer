@@ -1,6 +1,6 @@
 ---
 name: shunt
-description: Hands read-only questions to the cheap shunt:reader agent, so this session's context sees only a cited answer. Use when answering means searching and bulk-reading code or text you won't edit next, such as how something works, where it is handled, a flow traced across files or packages, or summaries of large files, logs and command output. Not for small lookups, debugging, future edits or code generation.
+description: Hands read-only questions to the cheap shunt:reader agent, so this session's context sees only a cited answer. Use when answering means searching and bulk-reading code or text you won't edit next, such as how something works, where it is handled, a flow traced across files or packages, or summaries of large files, logs, diffs and command output. Not for small lookups, debugging, future edits or code generation.
 ---
 
 # Shunt
@@ -38,6 +38,8 @@ Give the agent `shunt:reader` the paths, one self-contained question and the req
 Use the cited answer without rereading the same scope. If it is incomplete, ask a focused follow-up or inspect only the missing lines. Before editing code it identified, read the cited lines yourself.
 
 ## Long command output
+
+Run commands in their quiet form: tests that report only failures, quiet builds, one-line logs and short status. Filter output you need only part of. Output you never see costs nothing.
 
 In Claude Code, a command's output over about 6k tokens is saved to `.shunt/` automatically, and you see its last lines and the file's path. Ask the reader about that file for a summary or extraction; grep it or read lines from it to debug.
 
