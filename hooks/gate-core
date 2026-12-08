@@ -17,18 +17,40 @@ shunt_gate() {
   case $min in '' | *[!0-9]*) min=6000 ;; esac
   if [ -n "$dir" ]; then cd "$dir" 2>/dev/null || return 0; fi
 
+  part=
   if [ "$kind" = read ]; then
     set -- "$target"
   else
-    # Only a plain cat, bat, less or more; pipes, redirects and chains pass.
+    # Only a plain cat, bat, less, more, head or tail; pipes, redirects and chains pass.
     case $target in *'|'* | *'>'* | *'<'* | *';'* | *'&'* | *'$'* | *'`'*) return 0 ;; esac
     set -f
     # shellcheck disable=SC2046 # splitting into words is the point
     set -- $(printf '%s' "$target" | tr -d "\"'") # words, with their quotes dropped
     set +f
-    case ${1:-} in cat | bat | less | more) shift ;; *) return 0 ;; esac
-    [ -f "$*" ] && set -- "$*" # one path with spaces in it
     how="read only the part you need with grep, head, tail or sed -n"
+    case ${1:-} in
+    cat | bat | less | more)
+      shift
+      [ -f "$*" ] && set -- "$*" # one path with spaces in it
+      ;;
+    head | tail)
+      # Gated by what they print, so a short range of a large file passes.
+      part=$1 n=10
+      shift
+      while [ $# -gt 1 ]; do
+        case $1 in
+        -n) n=$2 && shift 2 ;;
+        --lines=*) n=${1#--lines=} && shift ;;
+        -n*) n=${1#-n} && shift ;;
+        -[0-9]*) n=${1#-} && shift ;;
+        *) return 0 ;; # -c, -f, several files: no decision
+        esac
+      done
+      case ${n#[+-]} in '' | *[!0-9]*) return 0 ;; esac # tail's +N, head's -N
+      how="print a shorter range, or use grep or sed -n"
+      ;;
+    *) return 0 ;;
+    esac
   fi
 
   bytes=0 lines=0
@@ -36,7 +58,11 @@ shunt_gate() {
     case $f in -*) continue ;; esac
     [ -f "$f" ] || continue
     grep -Iq . "$f" 2>/dev/null || continue # binary or empty: a byte count says nothing about tokens
-    bytes=$((bytes + $(wc -c <"$f"))) lines=$((lines + $(wc -l <"$f")))
+    if [ -n "$part" ]; then
+      bytes=$(($("$part" -n "$n" -- "$f" 2>/dev/null | wc -c))) lines=$(($("$part" -n "$n" -- "$f" 2>/dev/null | wc -l)))
+    else
+      bytes=$((bytes + $(wc -c <"$f"))) lines=$((lines + $(wc -l <"$f")))
+    fi
   done
   tokens=$((bytes * 2 / 5)) # about 2.5 characters per token
   [ "$tokens" -ge "$min" ] || return 0

@@ -113,7 +113,7 @@ check "other tool" gate-claude.sh none '{"tool_name":"Grep","tool_input":{"patte
 
 # Ported from Spotify's shunt (hook-evals.json, bash-hook-evals.json), under
 # shunt's rules: a threshold in tokens, not lines; only limit marks a section,
-# since offset alone still reads to the end; head and tail print a part.
+# since offset alone still reads to the end; head and tail are gated by what they print.
 check "read empty file" gate-claude.sh none "$(r "$t/repo/empty.txt")"
 check "read with offset, no limit" gate-claude.sh deny "$(r "$t/repo/big.txt" ',"offset":100')"
 check "read with offset 0" gate-claude.sh deny "$(r "$t/repo/big.txt" ',"offset":0')"
@@ -122,6 +122,15 @@ check "read, empty path" gate-claude.sh none "$(r '')"
 check "read, no file_path" gate-claude.sh none "{\"cwd\":\"$t/repo\",\"tool_name\":\"Read\",\"tool_input\":{}}"
 check "tail of large" gate-claude.sh none "$(b 'tail big.txt')"
 check "head -100 of large" gate-claude.sh none "$(b 'head -100 big.txt')"
+check "head -n 500 of large" gate-claude.sh deny "$(b 'head -n 500 big.txt')"
+check "head -500 of large" gate-claude.sh deny "$(b 'head -500 big.txt')"
+check "head --lines=2000 of large" gate-claude.sh deny "$(b 'head --lines=2000 big.txt')"
+check "tail -n +1 of large" gate-claude.sh deny "$(b 'tail -n +1 big.txt')"
+check "tail -n 300 of large" gate-claude.sh none "$(b 'tail -n 300 big.txt')"
+check "tail -f of large" gate-claude.sh none "$(b 'tail -f big.txt')"
+check "head -c of large" gate-claude.sh none "$(b 'head -c 40000 big.txt')"
+check "head of two files" gate-claude.sh none "$(b 'head -n 500 big.txt small.txt')"
+check "head -n 500, uncommitted changes" gate-claude.sh none "$(b "head -n 500 $t/git/changed.txt")"
 check "less large" gate-claude.sh deny "$(b 'less big.txt')"
 check "more large" gate-claude.sh deny "$(b 'more big.txt')"
 check "bat large" gate-claude.sh deny "$(b 'bat big.txt')"
