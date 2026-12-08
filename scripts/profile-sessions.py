@@ -23,6 +23,7 @@ HAIKU_LONG = (0.50, 0.625, 1.00, 0.05, 2.50)                 # Haiku 5.5, prompt
 CHARS_PER_TOKEN = 2.5  # measured on Opus 5.5 transcripts (range 1.7-2.9); calibrate() re-checks it each run
 BUCKETS = [(0, 2_000), (2_000, 4_000), (4_000, 8_000), (8_000, 16_000), (16_000, 25_000), (25_000, 10**9)]
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+DENIAL = "shunt: that is about"  # start of the read gate's denial, in every version of its wording
 
 
 def price(model, prompt_tokens):
@@ -41,6 +42,18 @@ def bucket(tok):
     for lo, hi in BUCKETS:
         if lo <= tok < hi:
             return f"{lo // 1000}-{hi // 1000}k" if hi < 10**9 else f">{lo // 1000}k"
+
+
+def denial_outcome(tools):
+    """What the main model did in the call after a read-gate denial, from that call's tool uses."""
+    names = [n for n, _ in tools]
+    if any(n in ("Agent", "Task") and "shunt:reader" in str(i.get("subagent_type")) for n, i in tools):
+        return "asked the reader"
+    if any(n == "Read" and (i.get("limit") or i.get("offset")) for n, i in tools):
+        return "ranged Read"
+    if any(n in ("Grep", "Glob", "Bash") for n in names):
+        return "search or shell"
+    return "other tool" if names else "no tool (answered or stopped)"
 
 
 def text_len(content):
@@ -66,6 +79,7 @@ def read_jsonl(path):
 def claude_thread(path):
     """One transcript file = one context thread (the main session or one subagent)."""
     usage, order, uses, results, edits, bounds, cost_state, starts = {}, [], {}, [], defaultdict(list), [], None, {}
+    index, tool_at, denials = {}, defaultdict(list), []  # call position by message id; tool uses per call
     for r in read_jsonl(path):
         t = r.get("type")
         if t == "assistant":
@@ -74,6 +88,7 @@ def claude_thread(path):
             if not mid or m.get("model") == "<synthetic>" or "usage" not in m:
                 continue
             if mid not in usage:
+                index[mid] = len(order)
                 order.append(mid)
                 starts[mid] = r.get("timestamp")
             usage[mid] = (m["model"], m["usage"])  # streamed lines repeat the same usage; keep the last
@@ -81,12 +96,15 @@ def claude_thread(path):
                 if b.get("type") == "tool_use":
                     inp = b.get("input") or {}
                     uses[b["id"]] = (b["name"], inp)
+                    tool_at[index[mid]].append((b["name"], inp))
                     if b["name"] in EDIT_TOOLS and inp.get("file_path"):
                         edits[inp["file_path"]].append(len(order))
         elif t == "user" and isinstance(r.get("message", {}).get("content"), list):
             for b in r["message"]["content"]:
                 if isinstance(b, dict) and b.get("type") == "tool_result":
                     results.append((b.get("tool_use_id"), text_len(b.get("content")), len(order)))
+                    if b.get("is_error") and DENIAL in str(b.get("content")):
+                        denials.append(len(order))  # the call at this position answers the denial
         elif t == "system" and r.get("subtype") == "compact_boundary":
             bounds.append(len(order))
         elif t == "cost-state":
@@ -104,7 +122,8 @@ def claude_thread(path):
                           cr=u.get("cache_read_input_tokens", 0), out=u.get("output_tokens", 0),
                           think=(u.get("output_tokens_details") or {}).get("thinking_tokens", 0),
                           p=price(model, prompt)))
-    return dict(calls=calls, uses=uses, results=results, edits=edits, bounds=bounds, cost_state=cost_state)
+    return dict(calls=calls, uses=uses, results=results, edits=edits, bounds=bounds, cost_state=cost_state,
+                tool_at=tool_at, denials=denials)
 
 
 def call_cost(c):
@@ -171,6 +190,7 @@ def profile_claude(root, since):
     shunt = defaultdict(float)                   # threshold -> movable cost
     unknown, threads, recorded = set(), [], {}
     rewrites = defaultdict(float)
+    denied, denied_cost = defaultdict(int), 0.0  # read-gate denials: outcome -> count; cost of the answering calls
     n_calls = think_cost = 0
     for path in files:
         th = claude_thread(path)
@@ -197,6 +217,11 @@ def profile_claude(root, since):
                 cost = lost * (c["p"][2] if c["w1"] else c["p"][1]) / 1e6
                 idle = c["t"] and th["calls"][k - 1]["t"] and c["t"] - th["calls"][k - 1]["t"] > 3300
                 rewrites["after a pause over 55 min" if idle else "other (prefix changed)"] += cost
+        for pos in th["denials"] if not sub else []:
+            if pos < len(th["calls"]):
+                denied[denial_outcome(th["tool_at"].get(pos, []))] += 1
+                if th["calls"][pos]["p"]:
+                    denied_cost += sum(call_cost(th["calls"][pos]).values())
         sessions[sid]["total"] += th_total
         sessions[sid]["sub"] += th_total if sub else 0
         for tid, chars, pos in th["results"]:
@@ -279,6 +304,14 @@ def profile_claude(root, since):
         t = sum(shunt[thr, g] for g in ("Read", "Bash", "other"))
         print(f"  results >= {thr // 1000}k tokens: ${t:>6,.2f} {pct(t)}  (Read ${shunt[thr, 'Read']:.2f},"
               f" Bash ${shunt[thr, 'Bash']:.2f}, other ${shunt[thr, 'other']:.2f})")
+
+    if denied:
+        n = sum(denied.values())
+        print(f"\nRead-gate denials in the main thread ({n}), by what the next call did:")
+        for k, v in sorted(denied.items(), key=lambda kv: -kv[1]):
+            print(f"  {k:<30} {v:>5} {100 * v / n:4.0f}%")
+        print(f"  The calls that answered a denial cost ${denied_cost:,.2f} {pct(denied_cost)}: the extra round trip"
+              f" that a hand-off before reading avoids.")
 
     shares = sorted(s["results"] / s["total"] for s in sessions.values() if s["total"] >= 0.5)
     if shares:
@@ -374,6 +407,23 @@ def selftest():
     c = call_cost(th["calls"][0])
     assert abs(c["cache_write"] - 1000 * 8 / 1e6) < 1e-12 and abs(c["output"] - 100 * 20 / 1e6) < 1e-12
     assert price("claude-haiku-5-5", 200_000) == HAIKU_LONG
+    # A read-gate denial, answered in the next call by a hand-off to the reader.
+    u = {"input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 1}
+    lines = [
+        {"type": "assistant", "message": {"id": "d1", "model": "claude-opus-5-5", "usage": u,
+            "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "a"}}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "is_error": True,
+            "content": "PreToolUse:Read hook error: shunt: that is about 20k tokens, 900 lines."}]}},
+        {"type": "assistant", "message": {"id": "d2", "model": "claude-opus-5-5", "usage": u,
+            "content": [{"type": "tool_use", "id": "t2", "name": "Agent", "input": {"subagent_type": "shunt:reader"}}]}},
+    ]
+    with open(p, "w") as f:
+        f.write("\n".join(json.dumps(x) for x in lines))
+    th = claude_thread(p)
+    assert th["denials"] == [1] and denial_outcome(th["tool_at"][1]) == "asked the reader"
+    assert denial_outcome([("Read", {"file_path": "a", "limit": 50})]) == "ranged Read"
+    assert denial_outcome([("Bash", {"command": "grep x a"})]) == "search or shell"
+    assert denial_outcome([]) == "no tool (answered or stopped)"
     print("selftest ok")
 
 
