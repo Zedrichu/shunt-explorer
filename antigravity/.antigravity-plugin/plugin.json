@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "shunt",
   "displayName": "Shunt Explorer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Shunts exploration from expensive session models to cheap subagents. Redirects bulk reading to mini-model subagents and returns concise, cited answers that preserve main context. Useful for exploring large files, logs, long command outputs from files and unfamiliar directories.",
   "author": {
     "name": "Adrian Zvizdenco",
