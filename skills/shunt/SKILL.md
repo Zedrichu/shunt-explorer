@@ -1,6 +1,6 @@
 ---
 name: shunt
-description: Hands read-only questions to the cheap shunt:reader agent, so this session's context sees only a cited answer. Use when answering means searching and bulk-reading code or text you won't edit next, such as how something works, where it is handled, a flow traced across files or packages, or summaries of large files, logs, diffs and command output. Not for small lookups, debugging, future edits or code generation.
+description: Hands read-only exploration, tracing and summary questions to shunt:reader when the evidence will not be edited next. Receive only the cited answer in the context, from searching and bulk-reading text across logs, files and directories. Not for debugging, small lookups or code changes.
 ---
 
 # Shunt
@@ -11,7 +11,7 @@ Bulk evidence stays in the cheap reader's context (the `shunt:reader` agent); on
 
 Before reading a file of more than about 300 lines, or output of more than a screen, decide what you need it for.
 
-- **You will edit it next, or debug from its exact text**: read the part you need yourself, with offset and limit or with grep. A limit of the file's line count reads it whole.
+- **You will edit it next, or debug from its exact text**: use Grep to locate the relevant lines, then read only a narrow slice with offset and limit.
 - **You are exploring** (what it does, where something is, a summary, facts from it): ask the reader. A cited summary is enough, and you can read the cited lines later if you do edit.
 
 ## When to hand off

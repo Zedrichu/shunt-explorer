@@ -20,35 +20,47 @@ SHUNT_HARNESS=claude-code
 [ "$(shunt_get output_gate)" = false ] && exit 0
 
 # A log has its result at the end; a read's output is the answer, and its tail
-# would be read back. Judged by the last command of a chain; a pipe has filtered
-# the output already.
+# would be read back. A final tee preserves the upstream command's classification.
 what=other
 case $cmd in
-*'|'*) ;;
-*)
-  last=${cmd##*&&} && last=${last##*;}
+*'|'*)
+  tee=${cmd##*|}
+  tee=$(printf '%s' "$tee" | sed 's/^[[:space:]]*//')
+  case $tee in *'|'* | *'>'* | *'<'* | *';'* | *'&'* | *'$'* | *'`'*) exit 0 ;; esac
   set -f
   # shellcheck disable=SC2086 # splitting into words is the point
-  set -- $last
+  set -- $tee
   set +f
-  while [ $# -gt 1 ]; do case $1 in *=*) shift ;; *) break ;; esac; done # VAR=value prefixes
-  case ${1##*/} in python | python3) [ "${2:-}" = -m ] && shift 2 ;; esac
-  sub=${2:-}
-  case ${1##*/} in
-  cat | bat | sed | awk | head | tail | nl | grep | rg | ugrep | find | ls | tree | jq | yq | gh) what="read" ;;
-  git) case $sub in diff | show | log | blame | grep) what="read" ;; esac ;;
-  pytest | tox | jest | vitest | tsc | mvn | mvnw | gradle | gradlew | make | ctest | ninja | bazel | rspec | phpunit) what=log ;;
-  npm | pnpm | yarn | bun) case $sub in test | t | run | install | i | ci | add | build) what=log ;; esac ;;
-  cargo) case $sub in build | test | check | clippy) what=log ;; esac ;;
-  go) case $sub in build | test | vet) what=log ;; esac ;;
-  dotnet) case $sub in build | test | restore | publish) what=log ;; esac ;;
-  pip | pip3) [ "$sub" = install ] && what=log ;;
-  esac
+  if [ "${1##*/}" = tee ] && [ -n "${cmd%|*}" ]; then
+    upstream=${cmd%|*}
+    case $upstream in *'|'*) exit 0 ;; esac
+    cmd=$upstream
+  else
+    exit 0
+  fi
   ;;
+esac
+last=${cmd##*&&} && last=${last##*;}
+set -f
+# shellcheck disable=SC2086 # splitting into words is the point
+set -- $last
+set +f
+while [ $# -gt 1 ]; do case $1 in *=*) shift ;; *) break ;; esac; done # VAR=value prefixes
+case ${1##*/} in python | python3) [ "${2:-}" = -m ] && shift 2 ;; esac
+sub=${2:-}
+case ${1##*/} in
+cat | bat | sed | awk | head | tail | nl | grep | rg | ugrep | find | ls | tree | jq | yq | gh) what="read" ;;
+git) case $sub in diff | show | log | blame | grep) what="read" ;; esac ;;
+pytest | tox | jest | vitest | tsc | mvn | mvnw | gradle | gradlew | make | ctest | ninja | bazel | rspec | phpunit) what=log ;;
+npm | pnpm | yarn | bun) case $sub in test | t | run | install | i | ci | add | build) what=log ;; esac ;;
+cargo) case $sub in build | test | check | clippy) what=log ;; esac ;;
+go) case $sub in build | test | vet) what=log ;; esac ;;
+dotnet) case $sub in build | test | restore | publish) what=log ;; esac ;;
+pip | pip3) [ "$sub" = install ] && what=log ;;
 esac
 case $what in
 read) exit 0 ;;
-log) min=$(shunt_get log_min_tokens) && case $min in '' | *[!0-9]*) min=2500 ;; esac ;;
+log) min=$(shunt_get log_min_tokens) && case $min in '' | *[!0-9]*) min=3000 ;; esac ;;
 *) min=$(shunt_get output_min_tokens) && case $min in '' | *[!0-9]*) min=6000 ;; esac ;;
 esac
 tokens=$((chars * 2 / 5)) # about 2.5 characters per token
