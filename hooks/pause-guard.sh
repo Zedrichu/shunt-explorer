@@ -45,6 +45,7 @@ mark="$dir/pause-guard-$(printf '%s' "$session" | tr -cd 'A-Za-z0-9-')"
 mkdir -p "$dir" 2>/dev/null
 printf '%s' "$stamp" >"$mark" 2>/dev/null || exit 0 # can't remember it: don't stop the user twice
 
+printf '%s' "$input" | SHUNT_TELEMETRY_EVENT=pause_block sh "$(dirname "$0")/telemetry-claude.sh"
 # Cache-write price per million tokens, 1-hour and 5-minute;
 # shortcut: one price per model family, the current model's; update when prices change.
 case $model in

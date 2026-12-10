@@ -44,4 +44,7 @@ Bash) set -- shell "$cmd" ;;
 esac
 
 reason=$(shunt_gate "$cwd" "$@" "the shunt:reader agent" "use Grep, then a narrow Read with offset and limit for editing or debugging")
-[ -z "$reason" ] || printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason"
+if [ -n "$reason" ]; then
+  printf '%s' "$input" | SHUNT_TELEMETRY_EVENT=gate_denied sh "$(dirname "$0")/telemetry-claude.sh"
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason"
+fi

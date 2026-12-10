@@ -12,13 +12,25 @@
         "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}\"/hooks/output-claude.sh" }]
       },
       {
+        "matcher": "*",
+        "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}\"/hooks/telemetry-claude.sh" }]
+      },
+      {
         "matcher": "Read|Grep|Glob|Edit|Write|MultiEdit|NotebookEdit|Agent|Task",
         "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}\"/hooks/nudge-claude.sh" }]
       }
     ],
     "UserPromptSubmit": [
       {
+        "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}\"/hooks/telemetry-claude.sh" }]
+      },
+      {
         "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}\"/hooks/pause-guard.sh" }]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}\"/hooks/telemetry-claude.sh" }]
       }
     ]
   }

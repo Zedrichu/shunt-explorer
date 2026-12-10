@@ -324,6 +324,51 @@ transcript 120 100000 f
 check "guard off" pause-guard.sh none "$(p f 'go on')" "$(conf g2 'pause_guard = false')"
 check "missing transcript" pause-guard.sh none "$(p zz 'go on')"
 
+# Analytics is opt-in and stores derived metadata only.
+telemetry_input='{"session_id":"analytics-session","hook_event_name":"PostToolUse","tool_name":"mcp__example__fetch","tool_response":{"content":[{"type":"text","text":"private sentinel"},{"type":"image","data":"image-secret"}]}}'
+printf '%s' "$telemetry_input" | env CLAUDE_PLUGIN_DATA="$t/analytics-off" SHUNT_CONFIG="$t/none.toml" \
+  sh "$root/hooks/telemetry-claude.sh"
+[ ! -e "$t/analytics-off/shunt-analytics.jsonl" ] ||
+  { echo "FAIL analytics: wrote while disabled"; fail=1; }
+printf '%s\n' 'analytics = true' >"$t/analytics.toml"
+printf '%s' "$telemetry_input" | env CLAUDE_PLUGIN_DATA="$t/analytics" SHUNT_CONFIG="$t/analytics.toml" \
+  sh "$root/hooks/telemetry-claude.sh"
+printf '%s' '{"session_id":"analytics-session","tool_name":"Read"}' |
+  env CLAUDE_PLUGIN_DATA="$t/analytics" SHUNT_CONFIG="$t/analytics.toml" \
+    SHUNT_TELEMETRY_EVENT=gate_denied sh "$root/hooks/telemetry-claude.sh"
+jq -s -e 'map(select(.kind == "tool_result")) | length == 1 and
+  .[0].tool == "MCP" and .[0].text_chars == ("private sentinel" | length) and .[0].images == 1' \
+  "$t/analytics/shunt-analytics.jsonl" >/dev/null ||
+  { echo "FAIL analytics: wrong derived tool metadata"; fail=1; }
+if grep -q 'private sentinel\|image-secret' "$t/analytics/shunt-analytics.jsonl"; then
+  echo "FAIL analytics: recorded raw tool content"
+  fail=1
+fi
+if grep -q 'analytics-session' "$t/analytics/shunt-analytics.jsonl"; then
+  echo "FAIL analytics: recorded raw session identifier"
+  fail=1
+fi
+jq -s -e 'map(select(.kind == "hook" and .outcome == "gate_denied")) | length == 1' \
+  "$t/analytics/shunt-analytics.jsonl" >/dev/null ||
+  { echo "FAIL analytics: missing hook outcome"; fail=1; }
+jq -nc '{type:"assistant",message:{id:"msg-1",model:"claude-opus-5-5",usage:{
+  input_tokens:100,cache_creation_input_tokens:200,cache_read_input_tokens:300,output_tokens:50,
+  cache_creation:{ephemeral_1h_input_tokens:0}}}}' >"$t/analytics-transcript.jsonl"
+jq -nc --arg path "$t/analytics-transcript.jsonl" \
+  '{session_id:"analytics-session",hook_event_name:"UserPromptSubmit",transcript_path:$path}' |
+  env CLAUDE_PLUGIN_DATA="$t/analytics" SHUNT_CONFIG="$t/analytics.toml" \
+    sh "$root/hooks/telemetry-claude.sh"
+jq -s -e 'map(select(.kind == "context")) | length == 1 and .[0].context_tokens == 600' \
+  "$t/analytics/shunt-analytics.jsonl" >/dev/null ||
+  { echo "FAIL analytics: missing context snapshot"; fail=1; }
+python3 "$root/scripts/profile-sessions.py" --analytics "$t/analytics/shunt-analytics.jsonl" >"$t/analytics-report"
+if ! grep -q 'MCP .*results' "$t/analytics-report" ||
+   ! grep -q 'gate_denied' "$t/analytics-report" ||
+   ! grep -q 'Hook execution latency is not included' "$t/analytics-report"; then
+  echo "FAIL analytics: report missing expected sections"
+  fail=1
+fi
+
 # The Copilot and Antigravity copies must be what scripts/build-harnesses.sh writes now.
 mkdir -p "$t/gen/.github/plugin/agents" "$t/gen/antigravity/agents" "$t/gen/antigravity/skills/shunt-reader"
 for f in .github/plugin/agents/writer.agent.md antigravity/agents/writer.md antigravity/skills/shunt-reader/SKILL.md; do

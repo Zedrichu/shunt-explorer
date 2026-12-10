@@ -4,9 +4,9 @@
 Reads Claude Code transcripts (~/.claude/projects) and GitHub Copilot CLI session logs
 (~/.copilot/session-state). Prints totals only: never paths, prompts, commands or code.
 
-usage: profile-sessions [--days N] [--claude DIR] [--copilot DIR] [--selftest]
+usage: profile-sessions [--days N] [--claude DIR] [--copilot DIR] [--analytics [JSONL]] [--selftest]
 """
-import json, os, sys, time, statistics, argparse
+import json, os, sys, time, statistics, argparse, math
 from datetime import datetime
 from collections import defaultdict
 
@@ -381,6 +381,67 @@ def profile_copilot(root, since):
           "on usage-based billing (AI units) prompt tokens are what you pay for.\n")
 
 
+def analytics_summary(events):
+    contexts, tools, hooks, seen_calls = [], defaultdict(lambda: {"n": 0, "chars": 0, "images": 0}), defaultdict(int), set()
+    estimated_cost = 0.0
+    unknown = set()
+    compactions = 0
+    for event in events:
+        kind = event.get("kind")
+        if kind == "context":
+            context_tokens = event.get("context_tokens", 0)
+            contexts.append(context_tokens)
+            key = (event.get("session"), event.get("call"))
+            if key in seen_calls:
+                continue
+            seen_calls.add(key)
+            model = event.get("model", "?")
+            inp = event.get("input_tokens", 0)
+            write = event.get("cache_write_tokens", 0)
+            write_1h = event.get("cache_write_1h_tokens", 0)
+            read = event.get("cache_read_tokens", 0)
+            output = event.get("output_tokens", 0)
+            p = price(model, inp + write + read)
+            if p is None:
+                unknown.add(model)
+                continue
+            estimated_cost += (inp * p[0] + (write - write_1h) * p[1] + write_1h * p[2]
+                               + read * p[3] + output * p[4]) / 1e6
+        elif kind == "tool_result":
+            tool = tools[event.get("tool", "Other")]
+            tool["n"] += 1
+            tool["chars"] += event.get("text_chars", 0)
+            tool["images"] += event.get("images", 0)
+        elif kind == "hook":
+            hooks[event.get("outcome", "unknown")] += 1
+        elif kind == "compact":
+            compactions += 1
+    return dict(contexts=contexts, tools=tools, hooks=hooks, compactions=compactions,
+                estimated_cost=estimated_cost, unknown=unknown)
+
+
+def profile_analytics(path):
+    summary = analytics_summary(read_jsonl(path))
+    contexts = sorted(summary["contexts"])
+    print(f"== Local Shunt analytics ==\n{len(contexts)} context snapshots; no prompts or tool contents are stored.")
+    if contexts:
+        p90 = contexts[math.ceil(0.9 * len(contexts)) - 1]
+        print(f"Context tokens: p50 {statistics.median(contexts):,.0f}, p90 {p90:,}, max {contexts[-1]:,}")
+    print(f"Estimated API cost for sampled usage records (not full session cost): ${summary['estimated_cost']:.4f}")
+    for model in sorted(summary["unknown"]):
+        print(f"No price for model: {model}")
+    if summary["tools"]:
+        print("\nTool results (text size only; no payload stored):")
+        for name, tool in sorted(summary["tools"].items(), key=lambda item: -item[1]["chars"]):
+            print(f"  {name:<12} {tool['n']:>6} results {tool['chars']:>12,} chars {tool['images']:>6} images")
+    if summary["hooks"]:
+        print("\nHook outcomes:")
+        for name, count in sorted(summary["hooks"].items()):
+            print(f"  {name:<20} {count:>6}")
+    print(f"\nCompactions recorded: {summary['compactions']}")
+    print("Hook execution latency is not included; Claude Code does not provide it to these hooks.\n")
+
+
 def selftest():
     import tempfile
     d = tempfile.mkdtemp()
@@ -424,6 +485,20 @@ def selftest():
     assert denial_outcome([("Read", {"file_path": "a", "limit": 50})]) == "ranged Read"
     assert denial_outcome([("Bash", {"command": "grep x a"})]) == "search or shell"
     assert denial_outcome([]) == "no tool (answered or stopped)"
+    summary = analytics_summary([
+        {"kind": "context", "session": "s", "call": "c", "model": "claude-opus-5-5",
+         "context_tokens": 4000, "cache_write_tokens": 1000, "cache_write_1h_tokens": 1000,
+         "input_tokens": 0, "cache_read_tokens": 0, "output_tokens": 100},
+        {"kind": "context", "session": "s", "call": "c", "model": "claude-opus-5-5",
+         "context_tokens": 4000, "cache_write_tokens": 1000, "cache_write_1h_tokens": 1000,
+         "input_tokens": 0, "cache_read_tokens": 0, "output_tokens": 100},
+        {"kind": "tool_result", "tool": "MCP", "text_chars": 100, "images": 1},
+        {"kind": "hook", "outcome": "gate_denied"},
+        {"kind": "compact"},
+    ])
+    assert len(summary["contexts"]) == 2 and abs(summary["estimated_cost"] - 0.010) < 1e-12
+    assert summary["tools"]["MCP"] == {"n": 1, "chars": 100, "images": 1}
+    assert summary["hooks"]["gate_denied"] == 1 and summary["compactions"] == 1
     print("selftest ok")
 
 
@@ -433,9 +508,22 @@ if __name__ == "__main__":
     ap.add_argument("--claude", default=os.path.expanduser("~/.claude/projects"))
     ap.add_argument("--copilot", default=os.path.expanduser("~/.copilot/session-state"))
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--analytics", nargs="?", const="auto", metavar="JSONL",
+                    help="summarize the opt-in local analytics log")
     a = ap.parse_args()
     if a.selftest:
         selftest()
+        sys.exit()
+    if a.analytics is not None:
+        path = a.analytics
+        if path == "auto":
+            data_dir = os.environ.get("CLAUDE_PLUGIN_DATA")
+            if not data_dir:
+                ap.error("--analytics needs CLAUDE_PLUGIN_DATA or an explicit JSONL path")
+            path = os.path.join(data_dir, "shunt-analytics.jsonl")
+        if not os.path.isfile(path):
+            ap.error(f"analytics log not found: {path}")
+        profile_analytics(path)
         sys.exit()
     since = time.time() - a.days * 86400
     if os.path.isdir(a.claude):

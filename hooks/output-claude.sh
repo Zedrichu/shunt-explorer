@@ -77,6 +77,7 @@ keep=30
 # A few long lines: the tail would be most of the output, and the note on top would add to it.
 [ $(($(tail -n "$keep" "$log" | wc -c) * 2)) -lt "$chars" ] || { rm -f "$log"; exit 0; }
 note="shunt: this output was about $((tokens / 1000))k tokens, $(wc -l <"$log" | tr -d ' ') lines. It is saved whole in $log and only the last $keep lines are shown. To summarise it or find facts in it, ask the shunt:reader agent a bounded question about that file. To debug from it, grep it or read only the lines you need."
+printf '%s' "$input" | SHUNT_TELEMETRY_EVENT=output_offloaded sh "$(dirname "$0")/telemetry-claude.sh"
 printf '%s' "$input" | jq -c --arg note "$note" --argjson keep "$keep" '
   def last($n): split("\n") | .[-$n:] | join("\n");
   {hookSpecificOutput: {hookEventName: "PostToolUse",

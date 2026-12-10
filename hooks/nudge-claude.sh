@@ -29,5 +29,6 @@ echo >>"$state"
 [ "$(wc -l <"$state")" -ge "$n" ] || exit 0
 mkdir "$state.sent" 2>/dev/null || exit 0 # once per run of reads, even with parallel calls
 
+printf '%s' "$input" | SHUNT_TELEMETRY_EVENT=nudge sh "$(dirname "$0")/telemetry-claude.sh"
 jq -n -c --arg n "$n" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext:
   ("shunt: that is " + $n + " searches and reads in a row without an edit. If you are exploring (how something works, where it is handled, a flow across files) rather than debugging or preparing an edit, hand the rest to the shunt:reader agent: give it the paths and one bounded question, and use its cited answer.")}}'

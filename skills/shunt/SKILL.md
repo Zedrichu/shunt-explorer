@@ -19,7 +19,6 @@ Before reading a file of more than about 300 lines, or output of more than a scr
 - A question about files you won't edit in this step: how something works, what a module does, where something is handled, an API surface, a config.
 - A flow traced across three or more files, packages or a directory. If you expect more than a few searches and reads to answer, hand it off before you start.
 - Logs, test and build output, diffs and pull requests too long to read whole.
-- A new file that is mostly predictable from an existing one: tests following an existing test, DTOs, config, docstrings, stubs.
 
 ## When not to
 
@@ -51,3 +50,9 @@ mkdir -p .shunt && printf '*\n' > .shunt/.gitignore
 ```
 
 Stop if the status and tail suffice. For bulk extraction, ask the reader for failure names, exact messages and locations. For debugging, inspect the relevant evidence yourself. Run short-output commands normally.
+
+## Optional local analytics
+
+Claude Code analytics are disabled by default. To enable them, set `analytics = true` in `~/.claude/shunt.toml`; Shunt writes metadata to `$CLAUDE_PLUGIN_DATA/shunt-analytics.jsonl` only. It records context-token snapshots, estimated usage inputs, tool-result character/image counts, compaction events, and hook outcomes. A checksummed session identifier groups events; prompts, paths, commands, and raw tool results are not recorded, and nothing is sent anywhere.
+
+Summarize the log with `scripts/profile-sessions.py --analytics` from the plugin checkout, or pass a log path with `--analytics PATH`. Context and cost samples are taken at prompt submission, so cost is an estimate of sampled usage records, not the full session bill. Hook execution latency is not reported because Claude Code does not provide it to these hooks.

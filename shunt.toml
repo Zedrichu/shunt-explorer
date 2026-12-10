@@ -24,6 +24,9 @@ nudge_after = 4
 pause_minutes = 60
 pause_min_tokens = 50000
 pause_guard = true
+# Claude Code: record local metadata in $CLAUDE_PLUGIN_DATA/shunt-analytics.jsonl.
+# Never records prompts, paths, commands or raw tool results; false disables it.
+analytics = false
 
 # The reader's model. Copilot and Antigravity read it from their generated agent
 # files: run scripts/build-harnesses.sh after changing theirs.
