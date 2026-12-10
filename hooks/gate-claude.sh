@@ -43,5 +43,5 @@ Bash) set -- shell "$cmd" ;;
 *) exit 0 ;;
 esac
 
-reason=$(shunt_gate "$cwd" "$@" "the shunt:reader agent" "read it with offset and limit: any limit passes, and a limit of its line count reads it whole")
+reason=$(shunt_gate "$cwd" "$@" "the shunt:reader agent" "use Grep, then a narrow Read with offset and limit for editing or debugging")
 [ -z "$reason" ] || printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason"

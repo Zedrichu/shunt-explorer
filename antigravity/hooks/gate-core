@@ -21,13 +21,25 @@ shunt_gate() {
   if [ "$kind" = read ]; then
     set -- "$target"
   else
-    # Only a plain cat, bat, less, more, head or tail; pipes, redirects and chains pass.
+    # Strip a simple directory prefix before parsing the final read command.
+    case $target in
+    cd\ *\ \&\&\ *)
+      dir=${target#cd }
+      dir=${dir%%&&*}
+      dir=$(printf '%s' "$dir" | sed 's/[[:space:]]*$//')
+      case $dir in *[!A-Za-z0-9_./-]*) return 0 ;; esac
+      cd "$dir" 2>/dev/null || return 0
+      target=${target#*&&}
+      target=$(printf '%s' "$target" | sed 's/^[[:space:]]*//')
+      ;;
+    esac
+    # Only a plain cat, bat, less, more, head or tail; other chains pass.
     case $target in *'|'* | *'>'* | *'<'* | *';'* | *'&'* | *'$'* | *'`'*) return 0 ;; esac
     set -f
     # shellcheck disable=SC2046 # splitting into words is the point
     set -- $(printf '%s' "$target" | tr -d "\"'") # words, with their quotes dropped
     set +f
-    how="read only the part you need with grep, head, tail or sed -n"
+    how="use Grep, then a narrow Read with offset and limit for editing or debugging"
     case ${1:-} in
     cat | bat | less | more)
       shift
