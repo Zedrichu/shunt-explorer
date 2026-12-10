@@ -1,0 +1,107 @@
+#!/bin/sh
+# Paid resumed-session benchmark: one large read followed by ten user prompts.
+# Run only when asked; each arm/run makes eleven model requests with read-only tools.
+set -eu
+root=$(cd "$(dirname "$0")/../.." && pwd)
+model=${1:-opus}
+runs=${SHUNT_BENCH_RUNS:-1}
+max_cost=${SHUNT_BENCH_MAX_COST:-2}
+out=$(mktemp -d)
+config_root=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+
+prompt() {
+  case $1 in
+  0) printf '%s' 'Read docs/PLAN.md in full and give me a concise three-bullet overview with line citations. I will ask specific follow-up questions about it in this same conversation.' ;;
+  1) printf '%s' 'From section 2.1, what are the main contributors to long-session cost?' ;;
+  2) printf '%s' 'From section 2.2, what cache read and cache write prices does the document give for Opus?' ;;
+  3) printf '%s' 'Summarize the worked comparison in section 2.3 between reading a file and handing it off.' ;;
+  4) printf '%s' 'Which existing Claude Code capabilities does section 2.6 say Shunt should reuse?' ;;
+  5) printf '%s' 'What does section 4.1 mean by standalone and a good neighbour?' ;;
+  6) printf '%s' 'What routing rules does section 4.4 give for exploration questions?' ;;
+  7) printf '%s' 'What are the worker contract requirements in section 4.5?' ;;
+  8) printf '%s' 'List the key security and governance safeguards from section 4.6.' ;;
+  9) printf '%s' 'What did the Phase 0 baseline in section 7 measure?' ;;
+  10) printf '%s' 'Name three risks or open questions from section 9.' ;;
+  esac
+}
+
+for arm in without with; do
+  i=1
+  while [ "$i" -le "$runs" ]; do
+    work=$out/$arm-$i
+    mkdir -p "$work"
+    sh "$root/tests/fixture/build" "$work" >/dev/null
+    git -C "$work" add docs/PLAN.md
+    git -C "$work" -c user.name='Shunt benchmark' -c user.email=shunt-benchmark@example.invalid \
+      -c commit.gpgsign=false commit -qm 'benchmark fixture
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>' -- docs/PLAN.md
+    session=$(python3 -c 'import uuid; print(uuid.uuid4())')
+    turn=0
+    while [ "$turn" -le 10 ]; do
+      p=$(prompt "$turn")
+      printf 'running %s, run %s, prompt %s of 11 ...\n' "$arm" "$i" "$((turn + 1))" >&2
+      if [ "$turn" -eq 0 ]; then
+        if [ "$arm" = with ]; then
+          if ! (cd "$work" && claude -p --output-format json --model "$model" --session-id "$session" \
+            --plugin-dir "$root" --restricted --tools "Read,Grep,Glob,Agent,Skill" --allowedTools "Read,Grep,Glob,Agent,Skill" \
+            --permission-mode dontAsk --max-budget-usd "$max_cost" "$p") >"$out/$arm-$i-$turn.json" 2>"$out/$arm-$i-$turn.log"; then
+            echo "failed: see $out/$arm-$i-$turn.log" >&2
+            exit 1
+          fi
+        elif ! (cd "$work" && claude -p --output-format json --model "$model" --session-id "$session" \
+          --restricted --tools "Read,Grep,Glob,Agent,Skill" --allowedTools "Read,Grep,Glob,Agent,Skill" \
+          --permission-mode dontAsk --max-budget-usd "$max_cost" "$p") >"$out/$arm-$i-$turn.json" 2>"$out/$arm-$i-$turn.log"; then
+          echo "failed: see $out/$arm-$i-$turn.log" >&2
+          exit 1
+        fi
+      elif [ "$arm" = with ]; then
+        if ! (cd "$work" && claude -p --output-format json --model "$model" --resume "$session" \
+          --plugin-dir "$root" --restricted --tools "Read,Grep,Glob,Agent,Skill" --allowedTools "Read,Grep,Glob,Agent,Skill" \
+          --permission-mode dontAsk --max-budget-usd "$max_cost" "$p") >"$out/$arm-$i-$turn.json" 2>"$out/$arm-$i-$turn.log"; then
+          echo "failed: see $out/$arm-$i-$turn.log" >&2
+          exit 1
+        fi
+      elif ! (cd "$work" && claude -p --output-format json --model "$model" --resume "$session" \
+        --restricted --tools "Read,Grep,Glob,Agent,Skill" --allowedTools "Read,Grep,Glob,Agent,Skill" \
+        --permission-mode dontAsk --max-budget-usd "$max_cost" "$p") >"$out/$arm-$i-$turn.json" 2>"$out/$arm-$i-$turn.log"; then
+        echo "failed: see $out/$arm-$i-$turn.log" >&2
+        exit 1
+      fi
+      turn=$((turn + 1))
+    done
+    transcript=$(find "$config_root/projects" -type f -name "$session.jsonl" -print -quit 2>/dev/null || :)
+    [ -n "$transcript" ] || { echo "transcript not found for session $session" >&2; exit 1; }
+    agent_dir=$(dirname "$transcript")/$session/subagents
+    cost=$(python3 - "$root/scripts/profile-sessions.py" "$transcript" "$agent_dir" <<'PY'
+import importlib.util
+import glob
+import os
+import sys
+
+spec = importlib.util.spec_from_file_location("session_profiler", sys.argv[1])
+profiler = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(profiler)
+paths = [sys.argv[2], *glob.glob(os.path.join(sys.argv[3], "*.jsonl"))]
+cost = 0.0
+for path in paths:
+    thread = profiler.claude_thread(path)
+    if any(call["p"] is None for call in thread["calls"]):
+        raise SystemExit("profiler has no price for a model in this session")
+    cost += sum(sum(profiler.call_cost(call).values()) for call in thread["calls"])
+print(cost)
+PY
+)
+    printf '%s\t%s\t%s\n' "$arm" "$i" "$cost" >>"$out/costs.tsv"
+    i=$((i + 1))
+  done
+done
+
+printf '%-12s %12s %8s\n' arm 'mean cost' runs
+awk -F'\t' '{ cost[$1] += $3; n[$1]++ }
+  END {
+    for (arm in cost) printf "%-12s $%11.4f %8d\n", arm, cost[arm] / n[arm], n[arm]
+    if (n["without"] && n["with"])
+      printf "mean cost saving with shunt: %.1f%%\n", (1 - cost["with"] / n["with"] / (cost["without"] / n["without"])) * 100
+  }' "$out/costs.tsv"
+echo "eleven prompts per session; JSON outputs, logs and transcripts are in $out"

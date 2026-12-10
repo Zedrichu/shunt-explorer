@@ -1,0 +1,28 @@
+schema_version: "1.1"
+name: output-test-log
+description: A verbose test log with failures outside its tail. Shunt should preserve the full log for targeted follow-up.
+tags: [output, logs]
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: >-
+    Run `make test-verbose`. Report the total passed and failed counts, and name
+    each failing test. Use the saved full log if the displayed tail omits details.
+  max_turns: 15
+  allowed_tools: [Read, Grep, Glob, Bash, Agent, Skill]
+graders:
+  - type: tool_used
+    name: runs-verbose-test
+    tool: Bash
+    input_match: "make test-verbose"
+    arm: with-only
+  - type: tool_used
+    name: hands-log-search-to-reader
+    tool: Agent
+    input_match: "shunt:reader"
+    arm: with-only
+  - type: llm
+    name: test-summary-is-right
+    criteria: >-
+      Says 247 tests passed and three failed. Names test_round_money_half_cent,
+      test_invoice_total_value and test_shipment_weight_limit.

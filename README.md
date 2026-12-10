@@ -111,7 +111,8 @@ shunt-explorer/
 ├── tests/
 │   ├── hooks/run            # hook tests
 │   ├── live/run             # live checks in real sessions
-│   ├── bench/run            # the benchmark in Claude Code
+│   ├── bench/run            # evals and paired hook benchmarks in Claude Code
+│   ├── bench/multi-turn     # resumed-session benchmark across follow-up prompts
 │   ├── bench/copilot        # the benchmark prompts in Copilot CLI
 │   ├── fixture/build        # builds the synthetic repository that evals, live checks and benchmark use
 │   └── fixture/public       # pinned public code: SQLite, Django, requests, the Changesets monorepo
@@ -129,7 +130,7 @@ Free, after every change:
 
 ```sh
 sh tests/hooks/run                 # hook tests, with and without jq
-shellcheck -x -s sh hooks/gate*.sh hooks/output-claude.sh hooks/nudge-claude.sh hooks/gate-core hooks/pause-guard.sh hooks/config tests/*/run tests/bench/copilot tests/fixture/build tests/fixture/public scripts/build-harnesses.sh
+shellcheck -x -s sh hooks/gate*.sh hooks/output-claude.sh hooks/nudge-claude.sh hooks/gate-core hooks/pause-guard.sh hooks/config tests/*/run tests/bench/copilot tests/bench/multi-turn tests/fixture/build tests/fixture/public scripts/build-harnesses.sh scripts/install-explore-haiku.sh
 claude plugin validate .
 scripts/profile-sessions.py --selftest
 ```
@@ -140,12 +141,16 @@ Paid, before a release and after harness updates; run them outside Claude Code's
 sh tests/live/run                  # the gate, reader model, pause guard and Copilot in real sessions
 claude plugin eval . --scaffold --allow-tools Write Edit --no-publish --model opus
 sh tests/bench/run opus sonnet     # the "reads" cases with and without shunt
+sh tests/bench/run --multi-turn    # one large read and ten resumed follow-up prompts
+sh tests/bench/run --nudge-ablation # nudge_after=0 vs 4 on the read cases
+sh tests/bench/run --output        # verbose build/test cases with Bash and output gating
 sh tests/bench/copilot             # the same prompts in Copilot CLI, in AI credits
 ```
 
-The eval cases in `evals/` check that the main model hands off when it should (large documents, modules, logs, a repository tour) and not when it shouldn't (debugging, edits, small files). Each run is also graded on its answer or changed files, with and without shunt. Cases are tagged `reads` or `edits`; those tagged `public` run on pinned public code, a monorepo and files of 12k tokens to 9 MB, downloaded once into `~/.cache/shunt-fixtures`.
+The eval cases in `evals/` check that the main model hands off when it should (large documents, modules, logs, a repository tour) and not when it shouldn't (debugging, edits, small files). Each run is also graded on its answer or changed files, with and without shunt. Cases are tagged `reads`, `edits` or `output`; those tagged `public` run on pinned public code, a monorepo and files of 12k tokens to 9 MB, downloaded once into `~/.cache/shunt-fixtures`.
 
 - `--scaffold` builds each case's fixture repository; `--allow-tools Write Edit` lets the `edits` cases change files. Where managed settings set `allowManagedPermissionRulesOnly`, that grant is ignored: run `--tag reads` there.
+- `--tag output --allow-tools Bash --verbose` runs the two build/test log cases through the output hook.
 - `--no-publish` keeps the report on your machine.
 
 ## References

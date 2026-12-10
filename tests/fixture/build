@@ -3,7 +3,7 @@
 # benchmark. Eval cases link to it as their scaffold, run with no arguments.
 # usage: tests/fixture/build [DIR]  (default: the current directory)
 set -eu
-root=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+root=$(cd "$(dirname "$0")/../.." && pwd)
 dir=${1:-.}
 mkdir -p "$dir/docs" "$dir/src" "$dir/tests" "$dir/logs"
 cd "$dir"
@@ -232,5 +232,30 @@ awk -v line="$line" -v total="$total" '
     print "src/engine.py:" line ": TypeError"
     print "================= 3 failed, 1200 passed, 12 warnings in 41.27s ================="
   }' >logs/test-run.log
+
+awk 'BEGIN {
+  for (i = 1; i <= 500; i++) printf "compile src/module_%04d.c ... done [%3d%%]\n", i, int(i * 100 / 500)
+  print "Build complete: 500 targets, 0 failed"
+}' >logs/build-run.log
+awk 'BEGIN {
+  for (i = 1; i <= 250; i++) {
+    name = "test_service_operation_status_case_" sprintf("%04d", i)
+    status = "PASSED"
+    if (i == 40) { name = "test_round_money_half_cent"; status = "FAILED" }
+    if (i == 120) { name = "test_invoice_total_value"; status = "FAILED" }
+    if (i == 210) { name = "test_shipment_weight_limit"; status = "FAILED" }
+    printf "tests/test_engine.py::%s %s\n", name, status
+  }
+  print "================= 3 failed, 247 passed, 12 warnings in 8.41s ================="
+}' >logs/output-test.log
+cat >Makefile <<'EOF'
+.PHONY: build-verbose test-verbose
+
+build-verbose:
+	cat logs/build-run.log
+
+test-verbose:
+	cat logs/output-test.log
+EOF
 
 if command -v git >/dev/null 2>&1; then git init -q . || true; fi

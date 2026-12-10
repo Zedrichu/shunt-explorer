@@ -65,20 +65,21 @@ All 110 answers with the new descriptions passed the judge; in the first compari
 
 
 - **The nudge on its own.** The second arm changed the descriptions and added the nudge together. The nudge fires after four searches and reads in a row, so it can only change the tail of a task.
-- **The output hook.** Eval cases get Bash only with `--allow-tools Bash`, where the eval's Bash sandbox can start. The hook has hook tests only.
-- **Long sessions.** A fixture task is one prompt; in a long session, every later turn pays again for what a read added.
+- **The output hook.** `tests/bench/run --output` runs two verbose build/test cases with `--allow-tools Bash --verbose`. Its synthetic logs put the useful result at the end and, for tests, failures earlier in the file.
+- **Long sessions.** `tests/bench/run --multi-turn` compares one initial large read followed by ten separate prompts in a resumed session. It reports session costs using the local profiler; one run per arm by default.
+- **Nudge ablation.** `tests/bench/run --nudge-ablation` pairs `nudge_after = 0` with `4` on the same read cases, reporting per-case cost and score plus total elapsed time. Wall time includes model and runner variability, so it is only a rough check of hook overhead.
 
 ## Why 6k tokens
 
-A hand-off pays from about 2k tokens, so cost doesn't set the threshold; double reads do. In the session profile, 43–62% of the files read whole at 2k–8k tokens were edited afterwards. So the gate tells editing from exploring rather than avoiding both with a high threshold: a file with uncommitted changes passes, the skill has the main model decide before a large read, and the denial gives the line count so a whole read with a limit takes one more call.
+A hand-off pays from about 2k tokens, so cost doesn't set the threshold; double reads do. In the session profile, 43–62% of the files read whole at 2k–8k tokens were edited afterwards. So the gate tells editing from exploring rather than avoiding both with a high threshold: a file with uncommitted changes passes, the skill has the main model decide before a large read, and the denial routes exploration to the reader or editing to a narrow search-and-read.
 
-6k tokens is about 300 to 375 lines of code (16 to 20 tokens a line, measured here and in the fixture), near Spotify's shunt's 350 lines; prose and logs are denser, at 200 to 250 lines. The estimate is `bytes × 2 / 5`, from about 2.5 characters per token in observed tool output. Raise `read_min_tokens` if denials cost more round trips than the reads they save.
+6k tokens is about 300 to 375 lines of code (16 to 20 tokens a line, measured here and in the fixture), near Spotify's shunt's 350 lines; prose and logs are denser, at 200 to 250 lines. The estimate is `bytes × 2 / 5`, from about 2.5 characters per token in observed tool output. A denial directs exploration to the reader and editing to Grep plus a narrow Read slice; it no longer suggests bypassing the gate with a whole-file limit.
 
 ## Command output: logs and reads
 
 The output hook shows the last 30 lines, which suits logs whose result is at the end: builds, test runs, installs. Most output is not like that. In a profile of 90 days to 2026-12-08 (eval runs included), 95 successful main-thread commands printed 2.5k to 6k tokens, and 4 were builds or test runs; the rest were file prints (`sed -n`, `cat`, `head`), searches and `git show`, `diff` and `log`, where the output is the answer. Of the 20 that printed 6k to 12k, 13 were file prints. Cutting those to their tail makes the model read the saved file back, an extra call on top of the output.
 
-So the hook judges the command by its last part after `cd … &&`, any `VAR=value` prefix, its path and `python -m`. A build or test (`pytest`, `mvn`, `gradle`, `make`, `npm test`, `cargo build`, `dotnet test` and the like) is cut from `log_min_tokens`, 2.5k: its last lines and a note are about 1k tokens. A read (`cat`, `sed`, `grep`, `rg`, `find`, `jq`, `gh`, `git diff`, `show`, `log`) is never cut. A command it doesn't know, or one piped into a filter, is cut from `output_min_tokens`, 6k. It leaves output alone when its last 30 lines would be half of it or more. In that profile the log threshold would have changed 4 outputs, so the saving depends on how much your sessions build and test.
+So the hook judges the command by its last part after `cd … &&`, any `VAR=value` prefix, its path and `python -m`. A build or test (`pytest`, `mvn`, `gradle`, `make`, `npm test`, `cargo build`, `dotnet test` and the like) is cut from `log_min_tokens`, 3k: its last lines and a note are about 1k tokens. A read (`cat`, `sed`, `grep`, `rg`, `find`, `jq`, `gh`, `git diff`, `show`, `log`) is never cut. A command it doesn't know, or one piped into a filter, is cut from `output_min_tokens`, 6k; a final pass-through `| tee …` keeps the upstream classification. It leaves output alone when its last 30 lines would be half of it or more. In that profile the log threshold would have changed 4 outputs, so the saving depends on how much your sessions build and test.
 
 ## Prices
 

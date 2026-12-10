@@ -1,28 +1,77 @@
 #!/bin/sh
-# The "reads" eval cases with and without shunt, per main model: mean cost and
-# quality per case. Paid (about $12 on Opus at 3 runs); run outside Claude Code's sandbox.
-# usage: tests/bench/run [model...]  (default: opus)
+# Paid Claude Code benchmarks; default compares the reads cases with and without shunt.
+# usage: tests/bench/run [--nudge-ablation|--output|--multi-turn] [model...]
+#        default: the reads comparison, opus
 # env:   SHUNT_BENCH_RUNS (3), SHUNT_BENCH_MAX_COST (15 USD a model), SHUNT_BENCH_TAG (reads),
 #        SHUNT_BENCH_JOBS (2 runs at once)
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
+mode=reads
+case ${1:-} in
+--multi-turn) shift; exec sh "$root/tests/bench/multi-turn" "$@" ;;
+--nudge-ablation) mode=nudge; shift ;;
+--output) mode=output; shift ;;
+esac
 out=$(mktemp -d)
 [ $# -gt 0 ] || set -- opus
 
 for m in "$@"; do
   echo "running $m ..." >&2
-  claude plugin eval "$root" --tag "${SHUNT_BENCH_TAG:-reads}" --model "$m" --runs "${SHUNT_BENCH_RUNS:-3}" \
-    --ablation with-without --scaffold --trust-plugin --no-publish -j "${SHUNT_BENCH_JOBS:-2}" --allow-tools Write Edit \
-    --max-cost-usd "${SHUNT_BENCH_MAX_COST:-15}" --output-dir "$out/$m" --json "$out/$m.json" >"$out/$m.log" 2>&1
-  [ -s "$out/$m.json" ] || echo "$m: no result, see $out/$m.log" >&2
+  if [ "$mode" = nudge ]; then
+    for nudge in 0 4; do
+      config=$out/nudge-$nudge.toml
+      printf 'nudge_after = %s\n' "$nudge" >"$config"
+      start=$(date +%s)
+      SHUNT_CONFIG=$config claude plugin eval "$root" --tag "${SHUNT_BENCH_TAG:-reads}" --model "$m" --runs "${SHUNT_BENCH_RUNS:-3}" \
+        --ablation none --scaffold --trust-plugin --no-publish -j "${SHUNT_BENCH_JOBS:-2}" --allow-tools Write Edit \
+        --max-cost-usd "${SHUNT_BENCH_MAX_COST:-15}" --output-dir "$out/$m-nudge-$nudge" --json "$out/$m-nudge-$nudge.json" \
+        >"$out/$m-nudge-$nudge.log" 2>&1
+      printf '%s\t%s\t%s\n' "$nudge" "$m" "$(( $(date +%s) - start ))" >>"$out/nudge-seconds.tsv"
+    done
+  elif [ "$mode" = output ]; then
+    claude plugin eval "$root" --tag output --model "$m" --runs "${SHUNT_BENCH_RUNS:-3}" \
+      --ablation with-without --scaffold --trust-plugin --no-publish -j "${SHUNT_BENCH_JOBS:-2}" --allow-tools Bash --verbose \
+      --max-cost-usd "${SHUNT_BENCH_MAX_COST:-15}" --output-dir "$out/$m-output" --json "$out/$m-output.json" \
+      >"$out/$m-output.log" 2>&1
+  else
+    claude plugin eval "$root" --tag "${SHUNT_BENCH_TAG:-reads}" --model "$m" --runs "${SHUNT_BENCH_RUNS:-3}" \
+      --ablation with-without --scaffold --trust-plugin --no-publish -j "${SHUNT_BENCH_JOBS:-2}" --allow-tools Write Edit \
+      --max-cost-usd "${SHUNT_BENCH_MAX_COST:-15}" --output-dir "$out/$m" --json "$out/$m.json" >"$out/$m.log" 2>&1
+  fi
+  if [ "$mode" = nudge ]; then
+    [ -s "$out/$m-nudge-0.json" ] && [ -s "$out/$m-nudge-4.json" ] ||
+      { echo "$m: missing nudge result, see $out" >&2; continue; }
+    jq -n -r --slurpfile off "$out/$m-nudge-0.json" --slurpfile on "$out/$m-nudge-4.json" '
+      def mean(f): if length == 0 then 0 else (map(f) | add) / length end;
+      $off[0].cases[] as $a
+      | ($on[0].cases[] | select(.name == $a.name)) as $b
+      | [$a.name, ($a.arms.with // [] | mean(.costUsd)), ($b.arms.with // [] | mean(.costUsd)),
+         ($a.arms.with // [] | mean(.score)), ($b.arms.with // [] | mean(.score))] | @tsv' |
+      awk -F'\t' '{ printf "%-22s off $%.4f / %.2f   on $%.4f / %.2f\n", $1, $2, $4, $3, $5 }'
+    continue
+  fi
+  if [ "$mode" = output ]; then
+    result=$out/$m-output.json
+    log=$out/$m-output.log
+  else
+    result=$out/$m.json
+    log=$out/$m.log
+  fi
+  [ -s "$result" ] || echo "$m: no result, see $log" >&2
 done
 
+if [ "$mode" = nudge ]; then
+  awk -F'\t' '{ printf "nudge_after=%s elapsed=%ss (%s)\n", $1, $3, $2 }' "$out/nudge-seconds.tsv"
+  echo "paired nudge_after=0 and nudge_after=4 evals are in $out"
+  exit 0
+fi
 printf '%-10s %-16s %10s %10s %7s %7s %7s\n' model case 'cost w/o' 'cost with' saving 'score w/o' 'with'
 for m in "$@"; do
-  [ -s "$out/$m.json" ] || continue
+  if [ "$mode" = output ]; then result=$out/$m-output.json; else result=$out/$m.json; fi
+  [ -s "$result" ] || continue
   jq -r --arg m "$m" 'def mean(f): if length == 0 then 0 else (map(f) | add) / length end;
     .cases[] | (.arms.without // []) as $o | (.arms.with // []) as $w
-    | [$m, .name, ($o | mean(.costUsd)), ($w | mean(.costUsd)), ($o | mean(.score)), ($w | mean(.score))] | @tsv' "$out/$m.json"
+    | [$m, .name, ($o | mean(.costUsd)), ($w | mean(.costUsd)), ($o | mean(.score)), ($w | mean(.score))] | @tsv' "$result"
 done | awk -F'\t' '
   { s = $3 > 0 ? sprintf("%6.0f%%", (1 - $4 / $3) * 100) : "     -"
     printf "%-10s %-16s %10.4f %10.4f %7s %7.2f %7.2f\n", $1, $2, $3, $4, s, $5, $6

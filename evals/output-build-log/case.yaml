@@ -1,0 +1,22 @@
+schema_version: "1.1"
+name: output-build-log
+description: A verbose build whose final summary is at the end. Shunt should trim the log without losing its result.
+tags: [output, logs]
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: >-
+    Run `make build-verbose` and report whether it succeeded, how many targets
+    completed, and how many failed.
+  max_turns: 15
+  allowed_tools: [Read, Grep, Glob, Bash, Agent, Skill]
+graders:
+  - type: tool_used
+    name: runs-verbose-build
+    tool: Bash
+    input_match: "make build-verbose"
+    arm: with-only
+  - type: llm
+    name: build-summary-is-right
+    criteria: >-
+      Says the build completed successfully with 500 targets and zero failures.
