@@ -58,5 +58,5 @@ esac
 cost=
 [ -n "$price" ] && cost=$(awk "BEGIN { printf \", about \$%.2f at API prices\", $tokens * $price / 1000000 }")
 
-jq -n -c --arg r "shunt: this session has been idle for $age minutes, so its prompt cache has expired. Sending a prompt now writes the whole context, about $((tokens / 1000))k tokens, to the cache again$cost. If your next task doesn't need this conversation, run /clear first. Otherwise send your prompt again to continue; compacting now would read the whole context too. Before a long break, /compact is the cheap move." \
+jq -n -c --arg r "shunt: this session has been idle for $age minutes, so its prompt cache has expired. Sending a prompt now writes the whole context, about $((tokens / 1000))k tokens, to the cache again$cost. To continue this task, run /compact with a focus hint (for example: /compact Keep the goal, constraints, decisions and relevant file paths.), then send your prompt again. For a new task, run /clear." \
   '{decision: "block", reason: $r}'

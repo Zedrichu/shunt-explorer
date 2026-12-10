@@ -13,6 +13,20 @@ fail=0
 mkdir "$t/bin"
 for c in sh cat sed grep wc head tail tr awk mkdir dirname basename git date; do ln -s "$(command -v $c)" "$t/bin/$c"; done
 
+# The opt-in Explore installer must not overwrite an existing agent file.
+mkdir -p "$t/home"
+HOME="$t/home" sh "$root/scripts/install-explore-haiku.sh" >/dev/null || {
+  echo "FAIL Explore installer: did not install"
+  fail=1
+}
+explore="$t/home/.claude/agents/Explore.md"
+grep -q '^model: haiku$' "$explore" || { echo "FAIL Explore installer: wrong content"; fail=1; }
+if HOME="$t/home" sh "$root/scripts/install-explore-haiku.sh" >/dev/null 2>&1; then
+  echo "FAIL Explore installer: overwrote existing file"
+  fail=1
+fi
+grep -q '^model: haiku$' "$explore" || { echo "FAIL Explore installer: changed existing file"; fail=1; }
+
 # Fixtures: 50 KB of text is about 20k tokens, over the 6k default.
 mkdir "$t/repo"
 awk 'BEGIN { for (i = 0; i < 1250; i++) print "line " i " of a large text file, forty b" }' >"$t/repo/big.txt"
@@ -23,6 +37,8 @@ cp "$t/repo/big.txt" "$t/repo/big file.txt"
 cp "$t/repo/big.txt" "$t/repo/win\\big.txt" # a backslash, as in a Windows path
 tr -d '\n' <"$t/repo/big.txt" >"$t/repo/min.js" # minified: one long line
 head -c 8000 "$t/repo/big.txt" >"$t/repo/half1.txt" # 3200 tokens; two make 6400
+head -c 7000 "$t/repo/big.txt" >"$t/repo/log2800.txt" # distinguishes the 3k fallback from the old 2.5k one
+[ -s "$t/repo/log2800.txt" ] || { echo "FAIL fixture: missing 2.8k-token log"; exit 1; }
 cp "$t/repo/half1.txt" "$t/repo/half2.txt"
 head -c 2500 "$t/repo/big.txt" >"$t/repo/edge.txt" # 1000 tokens
 head -c 2497 "$t/repo/big.txt" >"$t/repo/under.txt" # 998 tokens
@@ -92,6 +108,8 @@ ab() { printf '{"conversationId":"c1","workspacePaths":["/"],"toolCall":{"name":
 
 # Read gate
 check "read large file whole" gate-claude.sh deny "$(r "$t/repo/big.txt")"
+printf '%s' "$jq_out" | jq -e '.hookSpecificOutput.permissionDecisionReason | contains("shunt:reader") and contains("Grep") and contains("offset and limit") and (contains("reads it whole") | not)' >/dev/null ||
+  { echo "FAIL read large file whole: denial does not give actionable routes: $jq_out"; fail=1; }
 check "read a section" gate-claude.sh none "$(r "$t/repo/big.txt" ',"offset":10,"limit":50')"
 check "read a section with allow_large" gate-claude.sh deny "$(r "$t/repo/big.txt" ',"limit":50,"allow_large":true')"
 check "read small file" gate-claude.sh none "$(r "$t/repo/small.txt")"
@@ -103,12 +121,17 @@ check "main thread under --agent" gate-claude.sh deny "$(r "$t/repo/big.txt" '' 
 check "escaped quote in path" gate-claude.sh deny-jq "$(r "$t/repo/big\\\"q.txt")"
 check "turned off" gate-claude.sh none "$(r "$t/repo/big.txt")" SHUNT_OFF=1
 check "cat large, relative path" gate-claude.sh deny "$(b 'cat big.txt')"
+printf '%s' "$jq_out" | jq -e '.hookSpecificOutput.permissionDecisionReason | contains("Grep") and contains("narrow Read with offset and limit")' >/dev/null ||
+  { echo "FAIL cat large: denial does not suggest a narrow edit read: $jq_out"; fail=1; }
 check "cat -n large" gate-claude.sh deny "$(b 'cat -n big.txt')"
 check "cat small" gate-claude.sh none "$(b 'cat small.txt')"
 check "cat piped" gate-claude.sh none "$(b 'cat big.txt | grep 7')"
 check "cat redirected" gate-claude.sh none "$(b 'cat big.txt > copy.txt')"
+mkdir "$t/repo/subdir"
+cp "$t/repo/big.txt" "$t/repo/subdir/nested.txt"
+check "cd-prefixed cat large" gate-claude.sh deny "$(b 'cd subdir && cat nested.txt')"
 check "head of large" gate-claude.sh none "$(b 'head -n 50 big.txt')"
-check "chained" gate-claude.sh none "$(b 'cd /tmp && cat big.txt')"
+check "other chained command" gate-claude.sh none "$(b 'cd /tmp && echo hello && cat big.txt')"
 check "other tool" gate-claude.sh none '{"tool_name":"Grep","tool_input":{"pattern":"x"}}'
 
 # Ported from Spotify's shunt (hook-evals.json, bash-hook-evals.json), under
@@ -242,6 +265,9 @@ check "3k-token output, threshold lowered" output-claude.sh replace-jq "$(o "$t/
 check "one long line: its tail is all of it" output-claude.sh none "$(o "$t/repo/min.js")"
 check "3k-token build log" output-claude.sh replace-jq "$(o "$t/repo/half1.txt" '' 'mvn -q test')"
 check "3k-token test log after cd" output-claude.sh replace-jq "$(o "$t/repo/half1.txt" '' 'cd app && npm test 2>&1')"
+check "3k-token test log piped to tee" output-claude.sh replace-jq "$(o "$t/repo/half1.txt" '' 'npm test | tee test.log')"
+check "tee followed by another command is not pass-through" output-claude.sh none "$(o "$t/repo/big.txt" '' 'npm test | tee test.log && cat big.txt')"
+check "invalid log threshold uses 3k fallback" output-claude.sh none "$(o "$t/repo/log2800.txt" '' 'mvn test')" "$(conf o-fallback 'log_min_tokens = "invalid"')"
 check "3k-token log, env prefix and path" output-claude.sh replace-jq "$(o "$t/repo/half1.txt" '' 'CI=1 ./gradlew test')"
 check "3k-token log, python -m" output-claude.sh replace-jq "$(o "$t/repo/half1.txt" '' 'python3 -m pytest tests')"
 check "3k-token npm ls is no log" output-claude.sh none "$(o "$t/repo/half1.txt" '' 'npm ls')"
@@ -283,6 +309,8 @@ p() { printf '{"session_id":"%s","cwd":"%s","transcript_path":"%s","hook_event_n
 
 transcript 120 100000 a
 check "long pause, large context" pause-guard.sh block "$(p a 'go on')"
+printf '%s' "$jq_out" | jq -e '.reason | contains("/compact with a focus hint") and contains("/clear")' >/dev/null ||
+  { echo "FAIL long pause: missing recovery guidance: $jq_out"; fail=1; }
 check "same pause, prompt sent again" pause-guard.sh none "$(p a 'go on')"
 transcript 120 100000 b
 check "slash command" pause-guard.sh none "$(p b '/clear')"

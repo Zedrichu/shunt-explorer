@@ -65,7 +65,11 @@ None are needed. [`shunt.toml`](shunt.toml) holds and documents the defaults lik
 
 ## Optional: run Explore on Haiku
 
-Claude Code's built-in Explore agent runs on your main model. To run it on Haiku in every project, save this as `~/.claude/agents/Explore.md`. Shunt doesn't do this for you, since it changes your own setup, however it can extend the savings.
+Claude Code's built-in Explore agent runs on your main model. To run it on Haiku instead,
+save this agent as `~/.claude/agents/Explore.md` or run `sh scripts/install-explore-haiku`. 
+It will not overwrite an existing `~/.claude/agents/Explore.md` and shunt won't do it
+automatically to change your own setup.
+
 
 ```markdown
 ---
@@ -113,6 +117,7 @@ shunt-explorer/
 │   └── fixture/public       # pinned public code: SQLite, Django, requests, the Changesets monorepo
 ├── scripts/
 │   ├── build-harnesses.sh   # writes the Copilot and Antigravity copies
+│   ├── install-explore-haiku.sh # optional Explore override installer
 │   └── profile-sessions.py  # where your own sessions spend tokens
 ├── AGENTS.md                # rules for agents working here; CLAUDE.md imports it
 └── COSTS.md                 # measurements and the reasons behind the defaults

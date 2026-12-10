@@ -22,21 +22,7 @@ These need no plugin. The shares are from the session profile below.
   (`mvn -q`, `gradle -q`, `cargo build -q`, `dotnet build -v q`), `git log --oneline -n 20`,
   `git status --short` and `git diff --stat` before a full diff.
   ```
-- **Run Explore on Haiku.** Claude Code's built-in Explore agent runs on your main model. To run it on Haiku in every project, save this as `~/.claude/agents/Explore.md`; shunt doesn't change your setup for you.
-
-  ```markdown
-  ---
-  name: Explore
-  description: Fast read-only codebase search. Use to find files, symbols, call sites and config without making changes.
-  tools: Read, Grep, Glob
-  model: haiku
-  omitClaudeMd: true
-  ---
-
-  You are a read-only code search agent. Find what was asked using Grep, Glob and Read.
-  Follow re-exports and imports to the real definition. Return a short report with
-  file paths and line numbers. Never edit files.
-  ```
+- **Run Explore on Haiku.** Claude Code's built-in Explore agent runs on your main model. To opt in to a Haiku override in every project, run `sh scripts/install-explore-haiku.sh`. It will not overwrite an existing `~/.claude/agents/Explore.md`.
 
 ## Session profile
 
